@@ -1,0 +1,129 @@
+# Allow duplicate OpenMP runtimes (e.g. PyTorch + NumPy/MKL) to avoid OMP Error #15 on Windows
+import os
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy import select
+from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments
+from .core.config import settings
+from .db.session import Base, engine, AsyncSessionLocal
+from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
+from .models.models import EventType
+
+logger = logging.getLogger("uvicorn.error")
+
+DEFAULT_EVENT_TYPES = [
+    ("Wedding", "wedding", "Wedding ceremony and reception"),
+    ("Engagement", "engagement", "Engagement shoot"),
+    ("Baby Shower", "baby-shower", "Baby shower event"),
+    ("Birthday", "birthday", "Birthday celebration"),
+    ("Anniversary", "anniversary", "Anniversary"),
+    ("Corporate", "corporate", "Corporate event"),
+]
+
+
+def _run_alembic_upgrade():
+    """Run alembic upgrade head (creates tables using migration, works without pgvector)."""
+    import os
+    from alembic import command
+    from alembic.config import Config
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+    command.upgrade(cfg, "head")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Auto-create all tables on startup if they don't exist
+    vector_available = False
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(lambda c: c.execute(text("CREATE EXTENSION IF NOT EXISTS vector")))
+        vector_available = True
+    except Exception:
+        pass  # pgvector not available; use Alembic (ARRAY fallback) instead of create_all
+
+    if vector_available:
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(lambda c: Base.metadata.create_all(bind=c))
+            logger.info("Database tables ensured (create_all on startup).")
+        except Exception as e:
+            logger.warning("create_all failed (%s), trying Alembic migration...", e)
+            try:
+                _run_alembic_upgrade()
+                logger.info("Database tables created via Alembic migration.")
+            except Exception as e2:
+                logger.warning("Alembic migration also failed: %s", e2)
+    else:
+        # pgvector not available; create_all would fail on Vector columns — run Alembic only
+        try:
+            _run_alembic_upgrade()
+            logger.info("Database tables created via Alembic migration (no pgvector).")
+        except Exception as e:
+            logger.warning("Alembic migration failed: %s", e)
+
+    # Seed default event types if table is empty (so event_type_id=1 exists for albums)
+    try:
+        async with AsyncSessionLocal() as db:
+            r = await db.execute(select(EventType).limit(1))
+            if r.scalar_one_or_none() is None:
+                for name, slug, desc in DEFAULT_EVENT_TYPES:
+                    db.add(EventType(name=name, slug=slug, description=desc))
+                await db.commit()
+                logger.info("Seeded default event types.")
+    except Exception as e:
+        logger.warning("Could not seed event types: %s", e)
+
+    yield
+
+app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(ProgrammingError)
+async def handle_missing_table(request, exc: ProgrammingError):
+    """Return clear 503 when DB tables are missing (e.g. alembic not run)."""
+    err_str = str(getattr(exc, "orig", exc))
+    if "does not exist" in err_str:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database schema not applied. Run: cd backend && alembic upgrade head (or on Windows: .\\backend\\scripts\\run_migrations.ps1)",
+                "hint": "Then restart the API server.",
+            },
+        )
+    raise exc
+
+app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
+app.include_router(albums.router, prefix=f"{settings.API_V1_STR}/albums", tags=["albums"])
+app.include_router(event_types.router, prefix=f"{settings.API_V1_STR}/event-types", tags=["event-types"])
+app.include_router(templates.router, prefix=f"{settings.API_V1_STR}/templates", tags=["templates"])
+app.include_router(images.router, prefix=f"{settings.API_V1_STR}/images", tags=["images"])
+app.include_router(registration.router, prefix=f"{settings.API_V1_STR}/registration", tags=["registration"])
+app.include_router(slot_rules.router, prefix=f"{settings.API_V1_STR}/slot-rules", tags=["slot-rules"])
+app.include_router(slot_assignments.router, prefix=f"{settings.API_V1_STR}/slot-assignments", tags=["slot-assignments"])
+
+
+@app.get("/")
+async def root():
+    return {"message": "Welcome to the AI Album Automation SaaS API"}
+
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}

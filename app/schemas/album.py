@@ -1,0 +1,253 @@
+from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+
+# ----- User -----
+class UserBase(BaseModel):
+    email: str
+    full_name: Optional[str] = None
+    role: str = "DESIGNER"
+
+class UserCreate(UserBase):
+    password: str
+
+class UserResponse(UserBase):
+    id: int
+    is_active: bool
+    created_at: Optional[datetime] = None
+    class Config:
+        from_attributes = True
+
+# ----- EventType -----
+class EventTypeBase(BaseModel):
+    name: str
+    slug: str
+    description: Optional[str] = None
+
+class EventTypeCreate(EventTypeBase):
+    pass
+
+class EventTypeResponse(EventTypeBase):
+    id: int
+    class Config:
+        from_attributes = True
+
+# ----- Album -----
+class AlbumBase(BaseModel):
+    title: str = "Untitled Album"
+    event_type_id: int
+    orientation: str = "LANDSCAPE"  # LANDSCAPE | PORTRAIT
+    bit_depth: int = 16  # 8 | 16 | 32
+    sheet_count: int
+    album_size: Optional[str] = None  # e.g. "8x10", "12x12" (inches)
+
+class AlbumCreate(AlbumBase):
+    pass
+
+class AlbumUpdate(BaseModel):
+    title: Optional[str] = None
+    sheet_count: Optional[int] = None
+    album_size: Optional[str] = None
+    background_config: Optional[Dict[str, Any]] = None
+    status: Optional[str] = None
+
+class AlbumResponse(AlbumBase):
+    id: int
+    user_id: Optional[int] = None
+    status: str
+    template_id: Optional[int] = None
+    background_config: Optional[Dict] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    class Config:
+        from_attributes = True
+
+# ----- Background config -----
+class BackgroundConfigUpdate(BaseModel):
+    global_default_rgb: Optional[str] = None
+    global_default_hex: Optional[str] = None
+    per_sheet_overrides: Optional[Dict[int, Dict[str, Any]]] = None  # sheet_index -> { rgb, hex, image_url }
+
+# ----- Template -----
+class TemplateBase(BaseModel):
+    event_type_id: int
+    orientation: str
+    sheet_size: Optional[str] = None  # e.g. "8x10", "12x12"
+    min_sheets: int = 1
+    max_sheets: int = 999
+    preview_image_url: Optional[str] = None
+    template_json: Dict[str, Any]
+    version: str = "1.0"
+    is_public: bool = True
+
+class TemplateCreate(TemplateBase):
+    pass
+
+class TemplateResponse(TemplateBase):
+    id: int
+    owner_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    class Config:
+        from_attributes = True
+
+class TemplateSheetResponse(BaseModel):
+    id: int
+    template_id: int
+    sheet_index: int
+    layout_json: Optional[Dict] = None
+    class Config:
+        from_attributes = True
+
+# ----- Available templates (for selection) -----
+class AvailableTemplateResponse(BaseModel):
+    id: int
+    preview_image_url: Optional[str] = None
+    min_sheets: int
+    max_sheets: int
+    orientation: str
+    version: str
+    style_tags: Optional[List[str]] = None
+
+class SelectTemplateRequest(BaseModel):
+    template_id: int
+
+# ----- Sheet & Slot -----
+class SlotBase(BaseModel):
+    slot_id_in_layout: str
+    x_pct: float = 0.0
+    y_pct: float = 0.0
+    width_pct: float = 100.0
+    height_pct: float = 100.0
+    z_index: int = 0
+    instructions: Optional[Dict] = None
+
+class SlotResponse(SlotBase):
+    id: int
+    sheet_id: int
+    image_id: Optional[int] = None
+    score: Optional[float] = None
+    status: str
+    edit_params: Optional[Dict] = None
+    crop_data: Optional[Dict] = None
+    rotation: float = 0.0
+    filter_data: Optional[Dict] = None
+    freehand_path: Optional[List] = None
+    preview_url: Optional[str] = None  # Presigned URL for slot image preview (lazy)
+    class Config:
+        from_attributes = True
+
+class SlotAssignmentUpdate(BaseModel):
+    edit_params: Optional[Dict] = None
+    crop_data: Optional[Dict] = None
+    rotation: Optional[float] = None
+    filter_data: Optional[Dict] = None
+
+class SheetResponse(BaseModel):
+    id: int
+    album_id: int
+    order: int
+    layout_json: Optional[Dict] = None
+    background_rgb: Optional[str] = None
+    slots: List[SlotResponse] = []
+    class Config:
+        from_attributes = True
+
+# ----- SlotRule -----
+class SlotRuleBase(BaseModel):
+    logic_json: Optional[Dict] = None
+    must_include: Optional[List[int]] = None
+    must_not_include: Optional[List[int]] = None
+    min_faces: int = 0
+    max_faces: Optional[int] = None
+    min_quality_score: float = 0.0
+    priority: int = 0
+    pose_type: Optional[str] = None  # full_body | half_body | close_up
+    required_objects: Optional[List[str]] = None  # ["cake", "stage"]
+
+class SlotRuleCreate(SlotRuleBase):
+    slot_id: int
+
+class SlotRuleUpdate(BaseModel):
+    logic_json: Optional[Dict] = None
+    must_include: Optional[List[int]] = None
+    must_not_include: Optional[List[int]] = None
+    min_faces: Optional[int] = None
+    max_faces: Optional[int] = None
+    min_quality_score: Optional[float] = None
+    priority: Optional[int] = None
+    pose_type: Optional[str] = None
+    required_objects: Optional[List[str]] = None
+
+class SlotRuleResponse(SlotRuleBase):
+    id: int
+    slot_id: int
+    template_sheet_id: Optional[int] = None
+    class Config:
+        from_attributes = True
+
+# ----- Image -----
+class ImageMetadataCreate(BaseModel):
+    filename: str
+    s3_key: str
+    width: Optional[int] = None
+    height: Optional[int] = None
+    exif: Optional[Dict] = None
+
+class ImageResponse(BaseModel):
+    id: int
+    album_id: int
+    storage_path: str
+    preview_url: Optional[str] = None
+    filename: Optional[str] = None
+    status: str
+    quality_score: float = 0.0
+    width: Optional[int] = None
+    height: Optional[int] = None
+    class Config:
+        from_attributes = True
+
+# ----- IdentityRegistration -----
+class IdentityRegistrationBase(BaseModel):
+    label: str
+
+class IdentityRegistrationCreate(IdentityRegistrationBase):
+    sample_face_ids: List[int]  # Face IDs to compute centroid from
+
+class IdentityRegistrationResponse(IdentityRegistrationBase):
+    id: int
+    album_id: int
+    sample_image_ids: Optional[List[int]] = None
+    class Config:
+        from_attributes = True
+
+# ----- Render -----
+class RenderJobResponse(BaseModel):
+    id: int
+    album_id: int
+    status: str
+    error_message: Optional[str] = None
+    output_pdf_url: Optional[str] = None
+    output_tiff_urls: Optional[List[str]] = None
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    class Config:
+        from_attributes = True
+
+# ----- Presigned URL -----
+class PresignedUploadResponse(BaseModel):
+    upload_url: str
+    s3_key: str
+    expires_in: int
+
+# ----- Dashboard -----
+class DashboardAlbumSummary(BaseModel):
+    id: int
+    title: str
+    status: str
+    event_type_id: int
+    sheet_count: int
+    created_at: Optional[datetime] = None
+    progress_message: Optional[str] = None
+    render_job_id: Optional[int] = None
+    output_pdf_url: Optional[str] = None
