@@ -1,13 +1,21 @@
+"""Register album roles from face samples — uses repository ports (DIP)."""
 import numpy as np
-from sqlalchemy import select
-from ..models.models import Face, Image as DBImage, IdentityRegistration
+
+from ..models.models import Face, IdentityRegistration
+from ..repositories.identity_repository import IdentityRegistrationRepository
+from ..repositories.image_repository import ImageRepository
 
 
 class PersonRegistrationService:
     @staticmethod
-    async def register_role(album_id: int, role_name: str, face_ids: list[int], db):
-        result = await db.execute(select(Face).where(Face.id.in_(face_ids)))
-        faces = result.scalars().all()
+    async def register_role(
+        album_id: int,
+        role_name: str,
+        face_ids: list[int],
+        images: ImageRepository,
+        identities: IdentityRegistrationRepository,
+    ):
+        faces = await images.faces_by_ids(face_ids)
         if not faces:
             return None
         embeddings = np.array([np.asarray(f.embedding) for f in faces])
@@ -21,21 +29,19 @@ class PersonRegistrationService:
             face_embeddings_avg=avg_embedding.tolist(),
             sample_image_ids=sample_image_ids,
         )
-        db.add(ident)
-        await db.flush()
+        await identities.add(ident)
+        await identities.flush()
 
-        img_result = await db.execute(select(DBImage).where(DBImage.album_id == album_id))
-        album_images = img_result.scalars().all()
+        album_images = await images.list_by_album(album_id)
         album_image_ids = [img.id for img in album_images]
-        face_result = await db.execute(select(Face).where(Face.image_id.in_(album_image_ids)))
-        all_faces = face_result.scalars().all()
+        all_faces = await images.list_faces_for_image_ids(album_image_ids)
         for face in all_faces:
             emb = np.asarray(face.embedding)
             sim = float(np.dot(emb, avg_embedding))
             if sim > 0.6:
                 face.identity_id = ident.id
                 face.confidence = sim
-        await db.commit()
+        await images.commit()
         return avg_embedding.tolist()
 
 

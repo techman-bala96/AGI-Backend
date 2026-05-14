@@ -4,11 +4,8 @@ Uses Logic DSL (AND/OR/NOT/NAND/NOR + IDENTITY + POSE + OBJECT); pose/object in 
 Global duplicate control via MAX_SLOT_USES_PER_IMAGE and penalty.
 """
 import numpy as np
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-from ..models.models import (
-    Image, Face, Slot, Sheet, SlotRule, IdentityRegistration, DetectedObject,
-)
+from ..models.models import Image, Face, Slot, SlotRule, IdentityRegistration, DetectedObject
+from ..repositories.slot_matching_repository import SlotMatchingRepository
 from ..services.crop import smart_crop_service
 from ..services.logic_dsl import evaluate_logic, image_present_identity_ids
 from ..services.ai.ranking import get_ranker, extract_features
@@ -150,38 +147,17 @@ def _score_image(image: Image, rule, identity_embeddings: dict) -> float:
 
 class SlotMatchingService:
     @staticmethod
-    async def match_slots(album_id: int, db):
-        # Load identity centroids for this album
-        ident_result = await db.execute(
-            select(IdentityRegistration).where(IdentityRegistration.album_id == album_id)
-        )
-        identities = ident_result.scalars().all()
+    async def match_slots(album_id: int, repo: SlotMatchingRepository):
+        ctx = await repo.load_context(album_id)
+        identities = ctx.identities
+        slots = ctx.slots
+        available_images = ctx.images
+        rules_by_slot = ctx.rules_by_slot
+
         identity_embeddings = {}
         for ident in identities:
             if ident.face_embeddings_avg is not None:
                 identity_embeddings[ident.id] = np.array(ident.face_embeddings_avg)
-
-        slot_query = (
-            select(Slot)
-            .join(Sheet)
-            .where(Sheet.album_id == album_id)
-            .order_by(Sheet.order, Slot.z_index)
-        )
-        result = await db.execute(slot_query)
-        slots = result.scalars().all()
-
-        img_query = (
-            select(Image)
-            .where(Image.album_id == album_id, Image.status == "ANALYZED")
-            .options(selectinload(Image.faces), selectinload(Image.objects))
-        )
-        img_result = await db.execute(img_query)
-        available_images = img_result.scalars().all()
-
-        # Load slot rules for these slots
-        slot_ids = [s.id for s in slots]
-        rule_result = await db.execute(select(SlotRule).where(SlotRule.slot_id.in_(slot_ids)))
-        rules_by_slot = {r.slot_id: r for r in rule_result.scalars().all()}
 
         max_uses = getattr(settings, "MAX_SLOT_USES_PER_IMAGE", 1) or 1
         penalty = getattr(settings, "DUPLICATE_USE_PENALTY", 0.5) or 0.5
@@ -239,7 +215,7 @@ class SlotMatchingService:
                     "rotation": 0.0,
                 }
 
-        await db.commit()
+        await repo.commit()
         return f"Matched {len(used_image_counts)} slots to images"
 
 

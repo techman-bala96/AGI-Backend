@@ -4,9 +4,7 @@ Uses Slot x_pct, width_pct, etc.; album.background_config, album.album_size (inc
 """
 from wand.image import Image as WandImage
 from wand.color import Color
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-from ..models.models import Album, Sheet, Slot, Image as DBImage, RenderJob
+from ..repositories.export_repository import ExportRepository, SqlAlchemyExportRepository
 from .storage import storage_service
 from .color_icc import apply_icc_to_tiff_blob
 from .pdf_export import wrap_pdf_x
@@ -85,13 +83,11 @@ class ExportService:
         )
 
     @staticmethod
-    async def render_album_pdf(album_id: int, db):
-        album_result = await db.execute(select(Album).where(Album.id == album_id))
-        album = album_result.scalar_one()
-        sheet_result = await db.execute(
-            select(Sheet).where(Sheet.album_id == album_id).order_by(Sheet.order)
-        )
-        sheets = sheet_result.scalars().all()
+    async def render_album_pdf(album_id: int, repo: ExportRepository):
+        album = await repo.get_album(album_id)
+        if not album:
+            raise ValueError("Album not found")
+        sheets = await repo.sheets_with_slots_for_album(album_id)
         orientation = (album.orientation or "LANDSCAPE").upper()
         page_w_in, page_h_in = _parse_album_size_inches(getattr(album, "album_size", None), orientation)
         target_w = int(page_w_in * ExportService.DPI)
@@ -105,8 +101,9 @@ class ExportService:
                 for slot in sorted_slots:
                     if not slot.image_id:
                         continue
-                    img_result = await db.execute(select(DBImage).where(DBImage.id == slot.image_id))
-                    db_img = img_result.scalar_one()
+                    db_img = await repo.get_image(slot.image_id)
+                    if not db_img:
+                        continue
                     response = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_img.storage_path)
                     img_data = response["Body"].read()
                     with WandImage(blob=img_data) as img:
@@ -158,22 +155,18 @@ class ExportService:
 
         async def _run():
             async with AsyncSessionLocal() as db:
-                album_result = await db.execute(select(Album).where(Album.id == album_id))
-                album = album_result.scalar_one_or_none()
+                repo = SqlAlchemyExportRepository(db)
+                album = await repo.get_album(album_id)
                 if not album:
                     return None, "Album not found"
-                job_result = await db.execute(select(RenderJob).where(RenderJob.id == job_id))
-                job = job_result.scalar_one_or_none()
+                job = await repo.get_render_job(job_id)
                 if not job:
                     return None, "RenderJob not found"
                 job.status = "RUNNING"
                 job.started_at = datetime.utcnow()
-                await db.commit()
+                await repo.commit()
 
-                sheet_result = await db.execute(
-                    select(Sheet).where(Sheet.album_id == album_id).order_by(Sheet.order)
-                )
-                sheets = sheet_result.scalars().all()
+                sheets = await repo.sheets_with_slots_for_album(album_id)
                 orientation = (album.orientation or "LANDSCAPE").upper()
                 page_w_in, page_h_in = _parse_album_size_inches(getattr(album, "album_size", None), orientation)
                 target_w = int(page_w_in * ExportService.DPI)
@@ -187,8 +180,9 @@ class ExportService:
                         for slot in sorted_slots:
                             if not slot.image_id:
                                 continue
-                            img_result = await db.execute(select(DBImage).where(DBImage.id == slot.image_id))
-                            db_img = img_result.scalar_one()
+                            db_img = await repo.get_image(slot.image_id)
+                            if not db_img:
+                                continue
                             response = storage_service.s3.get_object(
                                 Bucket=storage_service.bucket_name, Key=db_img.storage_path
                             )
@@ -233,8 +227,9 @@ class ExportService:
                         for slot in sorted(sheet.slots, key=lambda s: (s.z_index or 0)):
                             if not slot.image_id:
                                 continue
-                            img_result = await db.execute(select(DBImage).where(DBImage.id == slot.image_id))
-                            db_img = img_result.scalar_one()
+                            db_img = await repo.get_image(slot.image_id)
+                            if not db_img:
+                                continue
                             resp = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_img.storage_path)
                             with WandImage(blob=resp["Body"].read()) as img:
                                 ExportService._apply_slot_adjustments(img, slot)
@@ -277,7 +272,7 @@ class ExportService:
                 job.output_tiff_urls = tiff_urls
                 job.finished_at = datetime.utcnow()
                 album.status = "READY"
-                await db.commit()
+                await repo.commit()
                 return job_id, None
 
         try:

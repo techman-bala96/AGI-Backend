@@ -22,6 +22,7 @@ class StorageService:
     def _ensure_bucket_exists(self):
         try:
             self.s3.head_bucket(Bucket=self.bucket_name)
+            
         except Exception:
             logger.info(f"Creating bucket {self.bucket_name}")
             self.s3.create_bucket(Bucket=self.bucket_name)

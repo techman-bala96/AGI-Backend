@@ -9,12 +9,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
-from sqlalchemy import select
 from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments
 from .core.config import settings
 from .db.session import Base, engine, AsyncSessionLocal
 from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
 from .models.models import EventType
+from .repositories.event_type_repository import SqlAlchemyEventTypeRepository
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -73,11 +73,11 @@ async def lifespan(app: FastAPI):
     # Seed default event types if table is empty (so event_type_id=1 exists for albums)
     try:
         async with AsyncSessionLocal() as db:
-            r = await db.execute(select(EventType).limit(1))
-            if r.scalar_one_or_none() is None:
+            events = SqlAlchemyEventTypeRepository(db)
+            if not await events.list_ordered_by_name():
                 for name, slug, desc in DEFAULT_EVENT_TYPES:
-                    db.add(EventType(name=name, slug=slug, description=desc))
-                await db.commit()
+                    await events.add(EventType(name=name, slug=slug, description=desc))
+                await events.commit()
                 logger.info("Seeded default event types.")
     except Exception as e:
         logger.warning("Could not seed event types: %s", e)

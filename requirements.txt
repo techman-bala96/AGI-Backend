@@ -12,7 +12,7 @@ pydantic-settings
 python-multipart
 boto3
 opencv-python-headless
-insightface
+insightface>=0.7.3
 onnxruntime-gpu
 ultralytics
 torch

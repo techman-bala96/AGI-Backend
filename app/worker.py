@@ -3,10 +3,14 @@ import cv2
 import numpy as np
 import io
 import asyncio
-from sqlalchemy import select
+
 from .core.config import settings
 from .db.session import AsyncSessionLocal
-from .models.models import Image, Face, DetectedObject, Album, RenderJob
+from .models.models import Face, DetectedObject
+from .repositories.album_repository import SqlAlchemyAlbumRepository
+from .repositories.export_repository import SqlAlchemyRenderJobFailureRepository
+from .repositories.image_repository import SqlAlchemyImageRepository
+from .repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
 
 import sys
 _is_windows = sys.platform == "win32"
@@ -16,7 +20,6 @@ celery_app = Celery(
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
 )
-# On Windows, prefork pool is not available; use solo so the worker stays running
 if _is_windows:
     celery_app.conf.worker_pool = "solo"
 celery_app.conf.task_routes = {
@@ -29,8 +32,8 @@ celery_app.conf.task_serializer = "json"
 celery_app.conf.result_serializer = "json"
 celery_app.conf.accept_content = ["json"]
 
+
 async def _preprocess_image_async(image_id: int):
-    # Lazy imports so worker starts without loading MinIO/face models
     from .services.storage import storage_service
     from .services.ai.face import face_intelligence
     from .services.ai.object import object_detection
@@ -40,22 +43,19 @@ async def _preprocess_image_async(image_id: int):
     from .services.ai.pose import detect_pose
 
     async with AsyncSessionLocal() as db:
-        # Fetch image record
-        result = await db.execute(select(Image).where(Image.id == image_id))
-        db_image = result.scalar_one_or_none()
+        images = SqlAlchemyImageRepository(db)
+        db_image = await images.get_by_id(image_id)
         if not db_image:
             return f"Image {image_id} not found"
 
-        # Download image from MinIO into buffer for OpenCV
         response = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_image.storage_path)
-        image_data = response['Body'].read()
+        image_data = response["Body"].read()
         nparr = np.frombuffer(image_data, np.uint8)
         image_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
         if image_bgr is None:
             return f"Failed to decode image {image_id}"
 
-        # 1. Technical Metadata
         meta = extract_technical_metadata(image_bgr)
         pose_data = detect_pose(image_bgr)
         if pose_data:
@@ -64,10 +64,8 @@ async def _preprocess_image_async(image_id: int):
         db_image.resolution = {"width": meta["width"], "height": meta["height"]}
         db_image.technical_metadata = meta
 
-        # 2. Scene Embedding (CLIP)
         db_image.scene_embedding = scene_understanding.generate_embedding(image_bgr)
 
-        # 3. Face Intelligence
         faces = face_intelligence.detect_and_embed(image_bgr)
         smiles = emotion_scoring.detect_smile(image_bgr)
         eye_opens = emotion_scoring.detect_eye_open(image_bgr)
@@ -84,27 +82,24 @@ async def _preprocess_image_async(image_id: int):
                 landmarks=face_data.get("landmark"),
                 pose=face_data.get("pose"),
             )
-            db.add(face)
+            await images.add_face(face)
 
-        # 4. Object Detection
         objects = object_detection.detect(image_bgr)
         for obj_data in objects:
             obj = DetectedObject(
                 image_id=image_id,
                 label=obj_data["label"],
                 confidence=obj_data["confidence"],
-                bounding_box=obj_data["bbox"]
+                bounding_box=obj_data["bbox"],
             )
-            db.add(obj)
+            await images.add_object(obj)
 
-        # 5. Quality score (sharpness, exposure, smile)
         avg_smile = np.mean(smiles) if smiles else 0.0
         db_image.quality_score = min(1.0, (meta.get("sharpness", 0) / 1000.0) * 0.5 + (avg_smile * 0.5))
         db_image.width = meta.get("width")
         db_image.height = meta.get("height")
         db_image.status = "ANALYZED"
 
-        # 6. WebP preview (previews/album_id/image_id.webp)
         try:
             from PIL import Image as PILImage
             rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
@@ -122,8 +117,9 @@ async def _preprocess_image_async(image_id: int):
         except Exception:
             pass
 
-        await db.commit()
+        await images.commit()
         return f"Processed image {image_id}: {len(faces)} faces, {len(objects)} objects"
+
 
 @celery_app.task(name="preprocess_image")
 def preprocess_image(image_id: int):
@@ -133,6 +129,7 @@ def preprocess_image(image_id: int):
         return loop.run_until_complete(_preprocess_image_async(image_id))
     finally:
         loop.close()
+
 
 @celery_app.task(name="batch_process_album")
 def batch_process_album(album_id: int):
@@ -147,20 +144,18 @@ def batch_process_album(album_id: int):
 async def _batch_process_async(album_id: int):
     from .services.culling import culling_service
     async with AsyncSessionLocal() as db:
-        await culling_service.process_album_culling(album_id, db)
+        await culling_service.process_album_culling(album_id, SqlAlchemyImageRepository(db))
         return f"Batch processed album {album_id}: Auto-culling complete"
 
 
 @celery_app.task(name="auto_fill_album", bind=True)
 def auto_fill_album(self, album_id: int):
-    """Page 7: Auto-fill slots using rules and hybrid scoring."""
-    from .services.matching import slot_matching_service
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
         result = loop.run_until_complete(_auto_fill_async(album_id))
         return result
-    except Exception as e:
+    except Exception:
         loop.run_until_complete(_set_album_status(album_id, "FAILED"))
         raise
     finally:
@@ -168,30 +163,31 @@ def auto_fill_album(self, album_id: int):
 
 
 async def _auto_fill_async(album_id: int):
+    from .services.matching import slot_matching_service
     async with AsyncSessionLocal() as db:
-        await slot_matching_service.match_slots(album_id, db)
-        result = await db.execute(select(Album).where(Album.id == album_id))
-        album = result.scalar_one_or_none()
+        match_repo = SqlAlchemySlotMatchingRepository(db)
+        await slot_matching_service.match_slots(album_id, match_repo)
+        albums = SqlAlchemyAlbumRepository(db)
+        album = await albums.get_by_id(album_id)
         if album:
             album.status = "AUTO_FILLED"
-            await db.commit()
+            await albums.commit()
         return f"Auto-filled album {album_id}"
 
 
 async def _set_album_status(album_id: int, status: str):
     async with AsyncSessionLocal() as db:
-        r = await db.execute(select(Album).where(Album.id == album_id))
-        a = r.scalar_one_or_none()
+        ar = SqlAlchemyAlbumRepository(db)
+        a = await ar.get_by_id(album_id)
         if a:
             a.status = status
-            await db.commit()
+            await ar.commit()
 
 
 @celery_app.task(name="render_album_task", bind=True)
 def render_album_task(self, album_id: int, job_id: int):
-    """Page 9: Render album to 300 DPI TIFF/PDF, upload to S3, update RenderJob."""
     from .services.export import export_service
-    job_id_out, err = export_service.render_album_to_s3_sync(album_id, job_id)
+    _job_id_out, err = export_service.render_album_to_s3_sync(album_id, job_id)
     if err:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -206,13 +202,13 @@ def render_album_task(self, album_id: int, job_id: int):
 async def _mark_render_failed(job_id: int, error_message: str):
     from datetime import datetime
     async with AsyncSessionLocal() as db:
-        r = await db.execute(select(RenderJob).where(RenderJob.id == job_id))
-        job = r.scalar_one_or_none()
+        fr = SqlAlchemyRenderJobFailureRepository(db)
+        job = await fr.get_job(job_id)
         if job:
             job.status = "FAILED"
             job.error_message = error_message
             job.finished_at = datetime.utcnow()
-            album = (await db.execute(select(Album).where(Album.id == job.album_id))).scalar_one_or_none()
+            album = await fr.get_album(job.album_id)
             if album:
                 album.status = "FAILED"
-            await db.commit()
+            await fr.commit()

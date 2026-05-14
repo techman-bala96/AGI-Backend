@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     MAX_SLOT_USES_PER_IMAGE: int = 1
     DUPLICATE_USE_PENALTY: float = 0.5  # Score multiplier per prior use when MAX_SLOT_USES_PER_IMAGE > 1
 
+    # ATU (Template extraction service) integration
+    ATU_API_BASE_URL: str = "http://localhost:8012/api/v1"
+
     class Config:
         case_sensitive = True
         extra = "ignore"  # ignore extra env vars (e.g. KMP_DUPLICATE_LIB_OK) in .env

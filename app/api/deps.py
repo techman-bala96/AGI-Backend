@@ -1,21 +1,41 @@
-"""Dependencies: get_current_user, require_roles for RBAC."""
+"""FastAPI dependencies: RBAC + repository/service wiring (DIP)."""
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.security import decode_access_token
 from ..db.session import get_db
 from ..models.models import User
+from ..repositories.album_repository import SqlAlchemyAlbumRepository
+from ..repositories.event_type_repository import SqlAlchemyEventTypeRepository
+from ..repositories.export_repository import SqlAlchemyExportRepository
+from ..repositories.identity_repository import SqlAlchemyIdentityRegistrationRepository
+from ..repositories.image_repository import SqlAlchemyImageRepository
+from ..repositories.render_job_repository import SqlAlchemyRenderJobRepository
+from ..repositories.sheet_slot_repository import SqlAlchemySheetSlotRepository
+from ..repositories.slot_rule_repository import SqlAlchemySlotRuleRepository
+from ..repositories.template_layout_repository import SqlAlchemyTemplateLayoutRepository
+from ..repositories.user_repository import SqlAlchemyUserRepository
+from ..services.album_crud_service import AlbumCrudService
+from ..services.album_workflow_service import AlbumWorkflowService
+from ..services.auth_service import AuthService
+from ..services.event_type_service import EventTypeService
+from ..services.image_album_service import ImageAlbumService
+from ..services.slot_assignment_service import SlotAssignmentService
+from ..services.slot_rule_service import SlotRuleService
+from ..services.template_catalog_service import TemplateCatalogService
 
-# Bearer token (header: Authorization: Bearer <token>)
 http_bearer = HTTPBearer(auto_error=False)
 
 
+def get_user_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyUserRepository:
+    return SqlAlchemyUserRepository(db)
+
+
 async def get_current_user_optional(
-    db: AsyncSession = Depends(get_db),
+    users: SqlAlchemyUserRepository = Depends(get_user_repository),
     creds: HTTPAuthorizationCredentials | None = Depends(http_bearer),
 ) -> User | None:
     if not creds or not creds.credentials:
@@ -27,8 +47,7 @@ async def get_current_user_optional(
         user_id = int(payload["sub"])
     except (ValueError, TypeError):
         return None
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
-    return result.scalar_one_or_none()
+    return await users.get_active_by_id(user_id)
 
 
 async def get_current_user(
@@ -44,8 +63,6 @@ async def get_current_user(
 
 
 def require_roles(*allowed_roles: str):
-    """Dependency factory: require current user to have one of allowed_roles (e.g. OWNER, DESIGNER)."""
-
     async def _require(user: User = Depends(get_current_user)) -> User:
         if user.role not in allowed_roles:
             raise HTTPException(
@@ -61,3 +78,105 @@ RequireOwner = Annotated[User, Depends(require_roles("OWNER"))]
 RequireOwnerOrDesigner = Annotated[User, Depends(require_roles("OWNER", "DESIGNER"))]
 CurrentUserOptional = Annotated[User | None, Depends(get_current_user_optional)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def get_auth_service(
+    users: SqlAlchemyUserRepository = Depends(get_user_repository),
+) -> AuthService:
+    return AuthService(users)
+
+
+def get_album_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyAlbumRepository:
+    return SqlAlchemyAlbumRepository(db)
+
+
+def get_event_type_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyEventTypeRepository:
+    return SqlAlchemyEventTypeRepository(db)
+
+
+def get_image_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyImageRepository:
+    return SqlAlchemyImageRepository(db)
+
+
+def get_identity_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyIdentityRegistrationRepository:
+    return SqlAlchemyIdentityRegistrationRepository(db)
+
+
+def get_render_job_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyRenderJobRepository:
+    return SqlAlchemyRenderJobRepository(db)
+
+
+def get_sheet_slot_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemySheetSlotRepository:
+    return SqlAlchemySheetSlotRepository(db)
+
+
+def get_slot_rule_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemySlotRuleRepository:
+    return SqlAlchemySlotRuleRepository(db)
+
+
+def get_template_layout_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyTemplateLayoutRepository:
+    return SqlAlchemyTemplateLayoutRepository(db)
+
+
+def get_export_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyExportRepository:
+    return SqlAlchemyExportRepository(db)
+
+
+def get_album_crud_service(
+    albums: SqlAlchemyAlbumRepository = Depends(get_album_repository),
+    events: SqlAlchemyEventTypeRepository = Depends(get_event_type_repository),
+) -> AlbumCrudService:
+    return AlbumCrudService(albums=albums, events=events)
+
+
+def get_event_type_service(
+    events: SqlAlchemyEventTypeRepository = Depends(get_event_type_repository),
+) -> EventTypeService:
+    return EventTypeService(events)
+
+
+def get_template_catalog_service(
+    templates: SqlAlchemyTemplateLayoutRepository = Depends(get_template_layout_repository),
+) -> TemplateCatalogService:
+    return TemplateCatalogService(templates)
+
+
+def get_album_workflow_service(
+    db: AsyncSession = Depends(get_db),
+    albums: SqlAlchemyAlbumRepository = Depends(get_album_repository),
+    templates: SqlAlchemyTemplateLayoutRepository = Depends(get_template_layout_repository),
+    sheets_slots: SqlAlchemySheetSlotRepository = Depends(get_sheet_slot_repository),
+    identities: SqlAlchemyIdentityRegistrationRepository = Depends(get_identity_repository),
+    render_jobs: SqlAlchemyRenderJobRepository = Depends(get_render_job_repository),
+    export_repo: SqlAlchemyExportRepository = Depends(get_export_repository),
+) -> AlbumWorkflowService:
+    return AlbumWorkflowService(
+        albums=albums,
+        templates=templates,
+        sheets_slots=sheets_slots,
+        identities=identities,
+        render_jobs=render_jobs,
+        export_repo=export_repo,
+        session=db,
+    )
+
+
+def get_image_album_service(
+    albums: SqlAlchemyAlbumRepository = Depends(get_album_repository),
+    images: SqlAlchemyImageRepository = Depends(get_image_repository),
+) -> ImageAlbumService:
+    return ImageAlbumService(albums, images)
+
+
+def get_slot_rule_service(
+    slots: SqlAlchemySheetSlotRepository = Depends(get_sheet_slot_repository),
+    rules: SqlAlchemySlotRuleRepository = Depends(get_slot_rule_repository),
+) -> SlotRuleService:
+    return SlotRuleService(slots, rules)
+
+
+def get_slot_assignment_service(
+    sheets_slots: SqlAlchemySheetSlotRepository = Depends(get_sheet_slot_repository),
+    images: SqlAlchemyImageRepository = Depends(get_image_repository),
+) -> SlotAssignmentService:
+    return SlotAssignmentService(sheets_slots, images)

@@ -1,15 +1,13 @@
 import numpy as np
-from sqlalchemy import select, update
-from ..models.models import Image as DBImage
 from sklearn.cluster import AgglomerativeClustering
+
+from ..repositories.image_repository import ImageRepository
+
 
 class CullingService:
     @staticmethod
-    async def process_album_culling(album_id: int, db):
-        # Fetch all images for the album
-        result = await db.execute(select(DBImage).where(DBImage.album_id == album_id, DBImage.status == "ANALYZED"))
-        images = result.scalars().all()
-        images = [img for img in images if img.scene_embedding is not None]
+    async def process_album_culling(album_id: int, images_repo: ImageRepository):
+        images = await images_repo.list_analyzed_by_album_with_scene_embedding(album_id)
         if not images:
             return
         embeddings = np.array([np.asarray(img.scene_embedding) for img in images])
@@ -39,6 +37,6 @@ class CullingService:
                 img.cluster_id = int(cluster_id)
                 img.cull_status = "active" if i == 0 else "culled"
                     
-        await db.commit()
+        await images_repo.commit()
 
 culling_service = CullingService()

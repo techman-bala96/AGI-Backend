@@ -100,7 +100,7 @@ class TemplateSheetResponse(BaseModel):
 
 # ----- Available templates (for selection) -----
 class AvailableTemplateResponse(BaseModel):
-    id: int
+    id: str
     preview_image_url: Optional[str] = None
     min_sheets: int
     max_sheets: int
@@ -109,7 +109,7 @@ class AvailableTemplateResponse(BaseModel):
     style_tags: Optional[List[str]] = None
 
 class SelectTemplateRequest(BaseModel):
-    template_id: int
+    template_id: str
 
 # ----- Sheet & Slot -----
 class SlotBase(BaseModel):
