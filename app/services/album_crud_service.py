@@ -66,31 +66,90 @@ class AlbumCrudService:
         await self._albums.refresh(album)
         return album
 
-    async def list_available_templates(self, album_id: int) -> list[AvailableTemplateResponse]:
+    async def list_available_templates(
+        self,
+        album_id: int,
+        *,
+        style_family: str | None = None,
+        style_type: str | None = None,
+        sheet_size: str | None = None,
+        resolution_dpi: int | None = None,
+        bit_depth: int | None = None,
+        color_mode: str | None = None,
+    ) -> list[AvailableTemplateResponse]:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise AlbumNotFoundError()
         event = await self._events.get_by_id(album.event_type_id)
         if not event:
             raise EventTypeNotFoundError()
+
+        effective_sheet_size = sheet_size or album.album_size
+        # Prefer explicit style_type; style_family is filtered in-process (ATU exact-matches style_type).
+        atu_style = style_type if style_type and not style_family else None
+
         try:
             templates = await asyncio.to_thread(
                 atu_list_templates,
                 event_type=event.name,
                 orientation=album.orientation,
-                sheet_size=album.album_size,
+                sheet_size=effective_sheet_size,
+                style_type=atu_style,
+                resolution_dpi=resolution_dpi,
+                bit_depth=bit_depth,
+                color_mode=color_mode,
             )
         except Exception as exc:
             raise AtuIntegrationError(str(exc)) from exc
-        return [
-            AvailableTemplateResponse(
-                id=f"atu:{t.get('id')}",
-                preview_image_url=t.get("preview_url"),
-                min_sheets=1,
-                max_sheets=999,
-                orientation=t.get("orientation", album.orientation),
-                version="psd-blueprint-v1",
-                style_tags=[t.get("style_type")] if t.get("style_type") else None,
+
+        out: list[AvailableTemplateResponse] = []
+        for t in templates:
+            raw_style = t.get("style_type")
+            family = _derive_style_family(raw_style)
+            if style_family and not _matches_style_family(raw_style, style_family):
+                continue
+            # Soft-filter dpi / bit when ATU (or future fields) include them
+            t_dpi = t.get("resolution_dpi")
+            t_bit = t.get("bit_depth")
+            t_mode = t.get("color_mode")
+            if resolution_dpi is not None and t_dpi is not None and int(t_dpi) != int(resolution_dpi):
+                continue
+            if bit_depth is not None and t_bit is not None and int(t_bit) != int(bit_depth):
+                continue
+            if color_mode and t_mode and str(t_mode).upper() != str(color_mode).upper():
+                continue
+            out.append(
+                AvailableTemplateResponse(
+                    id=f"atu:{t.get('id')}",
+                    preview_image_url=t.get("preview_url"),
+                    min_sheets=1,
+                    max_sheets=999,
+                    orientation=t.get("orientation", album.orientation),
+                    version="psd-blueprint-v1",
+                    style_tags=[raw_style] if raw_style else None,
+                    style_family=family,
+                    sheet_size=t.get("sheet_size") or effective_sheet_size,
+                    resolution_dpi=int(t_dpi) if t_dpi is not None else None,
+                    bit_depth=int(t_bit) if t_bit is not None else None,
+                    color_mode=t_mode,
+                )
             )
-            for t in templates
-        ]
+        return out
+
+
+def _derive_style_family(style_type: str | None) -> str | None:
+    """Map ATU style_type → Traditional | Candy. Unlabeled packs default to Candy."""
+    if not style_type or not str(style_type).strip():
+        return "Candy"
+    v = str(style_type).strip().lower()
+    if v == "candy" or v.startswith("candy") or " candy" in f" {v}":
+        return "Candy"
+    if v == "traditional" or v.startswith("traditional") or "traditional" in v:
+        return "Traditional"
+    # Unknown designer label — leave as Candy per catalog default for unlabeled packs
+    return "Candy"
+
+
+def _matches_style_family(style_type: str | None, family: str) -> bool:
+    derived = _derive_style_family(style_type)
+    return (derived or "").lower() == family.strip().lower()

@@ -3,7 +3,7 @@ Albums API — HTTP only; AlbumCrudService + AlbumWorkflowService own use-cases 
 """
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from ...api.deps import CurrentUserOptional, get_album_crud_service, get_album_workflow_service
@@ -64,10 +64,30 @@ async def update_album(
 @router.get("/{album_id}/available-templates", response_model=list[AvailableTemplateResponse])
 async def get_available_templates(
     album_id: int,
+    style_family: Optional[str] = Query(
+        default=None, description="Traditional | Candy style family"
+    ),
+    style_type: Optional[str] = Query(
+        default=None, description="Exact ATU style_type when known"
+    ),
+    sheet_size: Optional[str] = Query(
+        default=None, description="Sheet size e.g. 15x28 (overrides album.album_size)"
+    ),
+    resolution_dpi: Optional[int] = Query(default=None, description="Print resolution dpi"),
+    bit_depth: Optional[int] = Query(default=None, description="Color bit depth 8|16|32"),
+    color_mode: Optional[str] = Query(default=None, description="Color mode e.g. RGB"),
     service: AlbumCrudService = Depends(get_album_crud_service),
 ):
     try:
-        return await service.list_available_templates(album_id)
+        return await service.list_available_templates(
+            album_id,
+            style_family=style_family,
+            style_type=style_type,
+            sheet_size=sheet_size,
+            resolution_dpi=resolution_dpi,
+            bit_depth=bit_depth,
+            color_mode=color_mode,
+        )
     except AlbumNotFoundError:
         raise HTTPException(status_code=404, detail="Album not found") from None
     except EventTypeNotFoundError:
