@@ -1,0 +1,293 @@
+{
+  "id": "a1111111-1111-4111-8111-111111111106",
+  "key": "birthday",
+  "event_type": "Birthday",
+  "event_type_slug": "birthday",
+  "role_pack_slug": "birthday",
+  "orientation": "Landscape",
+  "sheet_size": "12x36",
+  "style_type": "Sample Birthday Party",
+  "title": "SAMPLE \u2014 Birthday",
+  "slot_count": 4,
+  "identity_count": 9,
+  "atu_template_id": "a1111111-1111-4111-8111-111111111106",
+  "sheet_count": 1,
+  "album_size": "12x36",
+  "agi_orientation": "LANDSCAPE",
+  "identities": [
+    {
+      "label": "Aadhya (Birthday Child)",
+      "role_key": "birthday_person",
+      "group_key": "principals",
+      "side": null
+    },
+    {
+      "label": "Mother",
+      "role_key": "mother",
+      "group_key": "parents",
+      "side": null
+    },
+    {
+      "label": "Father",
+      "role_key": "father",
+      "group_key": "parents",
+      "side": null
+    },
+    {
+      "label": "Sibling",
+      "role_key": "sibling",
+      "group_key": "family",
+      "side": null
+    },
+    {
+      "label": "Grandmother",
+      "role_key": "grandmother",
+      "group_key": "family",
+      "side": null
+    },
+    {
+      "label": "Best Friend",
+      "role_key": "best_friend",
+      "group_key": "party",
+      "side": null
+    },
+    {
+      "label": "Classmate Lead",
+      "role_key": "classmate_lead",
+      "group_key": "party",
+      "side": null
+    },
+    {
+      "label": "Cake Helper",
+      "role_key": "cake_helper",
+      "group_key": "party",
+      "side": null
+    },
+    {
+      "label": "Studio Photographer",
+      "role_key": "photographer",
+      "group_key": "ops",
+      "side": null
+    }
+  ],
+  "blueprint": {
+    "template_id": "a1111111-1111-4111-8111-111111111106",
+    "event_type": "Birthday",
+    "orientation": "Landscape",
+    "sheet_size": "12x36",
+    "style_type": "Sample Birthday Party",
+    "canvas": {
+      "width": 3600,
+      "height": 1200
+    },
+    "slots": [
+      {
+        "slot_name": "slot-birthday-stage-hero",
+        "bbox": {
+          "x": 80,
+          "y": 80,
+          "w": 1400,
+          "h": 1040
+        },
+        "bbox_norm": {
+          "x": 0.022222222222222223,
+          "y": 0.06666666666666667,
+          "w": 0.3888888888888889,
+          "h": 0.8666666666666667
+        },
+        "instruction_text": "Birthday stage hero \u2014 birthday person with parents (1\u20133 people).",
+        "slot_brief": {
+          "scene_type": "stage",
+          "chapter": "birthday",
+          "must_include_roles": [
+            "birthday_person",
+            "mother",
+            "father"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 1,
+          "max_faces": 3,
+          "pose_type": "full_body",
+          "required_objects": [
+            "stage"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-birthday-stage-hero__scene=stage__roles=birthday_person+mother+father__faces=1-3__pose=full_body__objects=stage__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 0,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-birthday-cake-cut",
+        "bbox": {
+          "x": 1560,
+          "y": 80,
+          "w": 1000,
+          "h": 1040
+        },
+        "bbox_norm": {
+          "x": 0.43333333333333335,
+          "y": 0.06666666666666667,
+          "w": 0.2777777777777778,
+          "h": 0.8666666666666667
+        },
+        "instruction_text": "Cake cutting \u2014 birthday person + cake helper (2\u20134 faces) with cake.",
+        "slot_brief": {
+          "scene_type": "cake",
+          "chapter": "birthday",
+          "must_include_roles": [
+            "birthday_person",
+            "cake_helper"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "pose_type": "half_body",
+          "required_objects": [
+            "cake"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-birthday-cake-cut__scene=cake__roles=birthday_person+cake_helper__faces=2-4__pose=half_body__objects=cake__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 1,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-birthday-family-group",
+        "bbox": {
+          "x": 2640,
+          "y": 80,
+          "w": 880,
+          "h": 520
+        },
+        "bbox_norm": {
+          "x": 0.7333333333333333,
+          "y": 0.06666666666666667,
+          "w": 0.24444444444444444,
+          "h": 0.43333333333333335
+        },
+        "instruction_text": "Family group \u2014 birthday person + parents + sibling + grandmother (4\u20138 people).",
+        "slot_brief": {
+          "scene_type": "family_group",
+          "chapter": "birthday",
+          "must_include_roles": [
+            "birthday_person",
+            "mother",
+            "father",
+            "sibling",
+            "grandmother"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 4,
+          "max_faces": 8,
+          "pose_type": "full_body",
+          "required_objects": [],
+          "free_text": null,
+          "raw_layer_name": "slot-birthday-family-group__scene=family_group__roles=birthday_person+mother+father+sibling+grandmother__faces=4-8__pose=full_body__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 2,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-birthday-friends",
+        "bbox": {
+          "x": 2640,
+          "y": 640,
+          "w": 880,
+          "h": 480
+        },
+        "bbox_norm": {
+          "x": 0.7333333333333333,
+          "y": 0.5333333333333333,
+          "w": 0.24444444444444444,
+          "h": 0.4
+        },
+        "instruction_text": "Friends group with birthday person (3\u201310 people).",
+        "slot_brief": {
+          "scene_type": "group",
+          "chapter": "birthday",
+          "must_include_roles": [
+            "birthday_person",
+            "best_friend",
+            "classmate_lead"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 3,
+          "max_faces": 10,
+          "pose_type": "full_body",
+          "required_objects": [],
+          "free_text": null,
+          "raw_layer_name": "slot-birthday-friends__scene=group__roles=birthday_person+best_friend+classmate_lead__faces=3-10__pose=full_body__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 3,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      }
+    ],
+    "instruction_convention_version": "atu-slot-brief-v1"
+  },
+  "demo_mechanisms": {
+    "templates_psd_slots": true,
+    "face_registration_roles": true,
+    "slot_briefing": true
+  }
+}
