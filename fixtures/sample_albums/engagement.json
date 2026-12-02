@@ -89,8 +89,7 @@
           "chapter": "engagement",
           "must_include_roles": [
             "groom",
-            "bride",
-            "ring_exchange_pair"
+            "bride"
           ],
           "must_exclude_roles": [
             "photographer"
