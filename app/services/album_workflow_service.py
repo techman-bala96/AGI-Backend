@@ -42,8 +42,8 @@ def _progress_message(status: str) -> str:
         "CONFIGURING_TEMPLATE_SELECTED": "Select template",
         "READY_FOR_AUTO_FILL": "Ready for auto-fill",
         "AUTO_FILL_RUNNING": "Auto-filling slots...",
-        "AUTO_FILLED": "Edit in Pro Editor",
-        "RENDER_RUNNING": "Rendering...",
+        "AUTO_FILLED": "Ready to review & render",
+        "RENDER_RUNNING": "Rendering print files...",
         "READY": "Completed",
         "FAILED": "Failed",
         "QUEUED": "Queued",
@@ -248,11 +248,14 @@ class AlbumWorkflowService:
         return await self._render_jobs.list_by_album_desc(album_id)
 
     async def dashboard_in_progress(self) -> list[DashboardAlbumSummary]:
+        # AUTO_FILLED must appear here: it is post-fill but pre-READY, so
+        # omitting it drops albums from the dashboard after generate.
         statuses = (
             "CONFIGURING",
             "CONFIGURING_TEMPLATE_SELECTED",
             "READY_FOR_AUTO_FILL",
             "AUTO_FILL_RUNNING",
+            "AUTO_FILLED",
             "RENDER_RUNNING",
             "QUEUED",
             "PROCESSING",
