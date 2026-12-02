@@ -6,6 +6,7 @@ from .export_repository import ExportRepository, SqlAlchemyExportRepository, Sql
 from .identity_repository import IdentityRegistrationRepository, SqlAlchemyIdentityRegistrationRepository
 from .image_repository import ImageRepository, SqlAlchemyImageRepository
 from .render_job_repository import RenderJobRepository, SqlAlchemyRenderJobRepository
+from .role_pack_repository import RolePackRepository, SqlAlchemyRolePackRepository
 from .sheet_slot_repository import SheetSlotRepository, SqlAlchemySheetSlotRepository
 from .slot_matching_repository import SlotMatchingRepository, SqlAlchemySlotMatchingRepository
 from .slot_rule_repository import SlotRuleRepository, SqlAlchemySlotRuleRepository
@@ -26,6 +27,8 @@ __all__ = [
     "SqlAlchemyImageRepository",
     "RenderJobRepository",
     "SqlAlchemyRenderJobRepository",
+    "RolePackRepository",
+    "SqlAlchemyRolePackRepository",
     "SheetSlotRepository",
     "SqlAlchemySheetSlotRepository",
     "SlotMatchingRepository",

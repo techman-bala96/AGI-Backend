@@ -99,12 +99,63 @@ class ExportService:
         y_pct = (slot.y_pct or 0) / 100.0
         w_pct = (slot.width_pct or 100) / 100.0
         h_pct = (slot.height_pct or 100) / 100.0
-        return (
-            int(x_pct * target_w),
-            int(y_pct * target_h),
-            int(w_pct * target_w),
-            int(h_pct * target_h),
-        )
+        x = max(0, int(x_pct * target_w))
+        y = max(0, int(y_pct * target_h))
+        w = max(1, int(w_pct * target_w))
+        h = max(1, int(h_pct * target_h))
+        # Clamp into canvas
+        if x >= target_w:
+            x = max(0, target_w - 1)
+        if y >= target_h:
+            y = max(0, target_h - 1)
+        w = min(w, max(1, target_w - x))
+        h = min(h, max(1, target_h - y))
+        return x, y, w, h
+
+    @staticmethod
+    def _safe_crop(img, crop_region):
+        """Apply normalized crop_region [x,y,w,h]; skip invalid boxes instead of failing render."""
+        if not crop_region or len(crop_region) < 4:
+            return
+        try:
+            left = int(float(crop_region[0]) * img.width)
+            top = int(float(crop_region[1]) * img.height)
+            width = int(float(crop_region[2]) * img.width)
+            height = int(float(crop_region[3]) * img.height)
+        except (TypeError, ValueError):
+            return
+        if width <= 0 or height <= 0:
+            return
+        left = max(0, min(left, img.width - 1))
+        top = max(0, min(top, img.height - 1))
+        width = min(width, img.width - left)
+        height = min(height, img.height - top)
+        if width <= 0 or height <= 0:
+            return
+        img.crop(left=left, top=top, width=width, height=height)
+
+    @staticmethod
+    def _composite_slot(canvas, img, slot, target_w, target_h):
+        """Composite one slot image onto canvas with edits/crop; never raise on bad params."""
+        ExportService._apply_slot_adjustments(img, slot)
+        if slot.crop_data and "crop_region" in slot.crop_data:
+            ExportService._safe_crop(img, slot.crop_data.get("crop_region"))
+        slot_x, slot_y, slot_w_px, slot_h_px = ExportService._slot_geometry(slot, target_w, target_h)
+        cd = slot.crop_data or {}
+        scale = float(cd.get("scale", 1.0) or 1.0)
+        if scale <= 0:
+            scale = 1.0
+        resize_w = max(1, int(slot_w_px * scale))
+        resize_h = max(1, int(slot_h_px * scale))
+        img.resize(resize_w, resize_h)
+        if slot.rotation:
+            try:
+                img.rotate(float(slot.rotation))
+            except Exception:
+                pass
+        off_x = int((cd.get("offset_x") or 0) * slot_w_px)
+        off_y = int((cd.get("offset_y") or 0) * slot_h_px)
+        canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
 
     @staticmethod
     async def render_album_pdf(album_id: int, repo: ExportRepository):
@@ -128,27 +179,18 @@ class ExportService:
                     db_img = await repo.get_image(slot.image_id)
                     if not db_img:
                         continue
-                    response = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_img.storage_path)
-                    img_data = response["Body"].read()
-                    with WandImage(blob=img_data) as img:
-                        ExportService._apply_slot_adjustments(img, slot)
-                        if slot.crop_data and "crop_region" in slot.crop_data:
-                            c = slot.crop_data["crop_region"]
-                            img.crop(
-                                left=int(c[0] * img.width),
-                                top=int(c[1] * img.height),
-                                width=int(c[2] * img.width),
-                                height=int(c[3] * img.height),
-                            )
-                        slot_x, slot_y, slot_w_px, slot_h_px = ExportService._slot_geometry(slot, target_w, target_h)
-                        cd = slot.crop_data or {}
-                        scale = float(cd.get("scale", 1.0))
-                        off_x = int((cd.get("offset_x") or 0) * slot_w_px)
-                        off_y = int((cd.get("offset_y") or 0) * slot_h_px)
-                        img.resize(int(slot_w_px * scale), int(slot_h_px * scale))
-                        if slot.rotation:
-                            img.rotate(slot.rotation)
-                        canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
+                    try:
+                        response = storage_service.s3.get_object(
+                            Bucket=storage_service.bucket_name, Key=db_img.storage_path
+                        )
+                        img_data = response["Body"].read()
+                    except Exception:
+                        continue
+                    try:
+                        with WandImage(blob=img_data) as img:
+                            ExportService._composite_slot(canvas, img, slot, target_w, target_h)
+                    except Exception:
+                        continue
                     if slot.freehand_path:
                         from wand.drawing import Drawing
                         with Drawing() as draw:
@@ -207,31 +249,15 @@ class ExportService:
                             db_img = await repo.get_image(slot.image_id)
                             if not db_img:
                                 continue
-                            response = storage_service.s3.get_object(
-                                Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                            )
-                            img_data = response["Body"].read()
-                            with WandImage(blob=img_data) as img:
-                                ExportService._apply_slot_adjustments(img, slot)
-                                if slot.crop_data and "crop_region" in slot.crop_data:
-                                    c = slot.crop_data["crop_region"]
-                                    img.crop(
-                                        left=int(c[0] * img.width),
-                                        top=int(c[1] * img.height),
-                                        width=int(c[2] * img.width),
-                                        height=int(c[3] * img.height),
-                                    )
-                                slot_x, slot_y, slot_w_px, slot_h_px = ExportService._slot_geometry(
-                                    slot, target_w, target_h
+                            try:
+                                response = storage_service.s3.get_object(
+                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
                                 )
-                                cd = slot.crop_data or {}
-                                scale = float(cd.get("scale", 1.0))
-                                off_x = int((cd.get("offset_x") or 0) * slot_w_px)
-                                off_y = int((cd.get("offset_y") or 0) * slot_h_px)
-                                img.resize(int(slot_w_px * scale), int(slot_h_px * scale))
-                                if slot.rotation:
-                                    img.rotate(slot.rotation)
-                                canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
+                                img_data = response["Body"].read()
+                                with WandImage(blob=img_data) as img:
+                                    ExportService._composite_slot(canvas, img, slot, target_w, target_h)
+                            except Exception:
+                                continue
                         tiff_blob = canvas.make_blob(format="tiff")
                     tiff_blob = apply_icc_to_tiff_blob(tiff_blob, getattr(settings, "OUTPUT_ICC_PROFILE_PATH", None))
                     tiff_key = storage_service.key_render(album_id, job_id, f"sheet_{idx + 1}.tiff")
@@ -254,21 +280,14 @@ class ExportService:
                             db_img = await repo.get_image(slot.image_id)
                             if not db_img:
                                 continue
-                            resp = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_img.storage_path)
-                            with WandImage(blob=resp["Body"].read()) as img:
-                                ExportService._apply_slot_adjustments(img, slot)
-                                if slot.crop_data and "crop_region" in slot.crop_data:
-                                    c = slot.crop_data["crop_region"]
-                                    img.crop(left=int(c[0]*img.width), top=int(c[1]*img.height), width=int(c[2]*img.width), height=int(c[3]*img.height))
-                                slot_x, slot_y, slot_w, slot_h = ExportService._slot_geometry(slot, target_w, target_h)
-                                cd = slot.crop_data or {}
-                                scale = float(cd.get("scale", 1.0))
-                                off_x = int((cd.get("offset_x") or 0) * slot_w)
-                                off_y = int((cd.get("offset_y") or 0) * slot_h)
-                                img.resize(int(slot_w * scale), int(slot_h * scale))
-                                if slot.rotation:
-                                    img.rotate(slot.rotation)
-                                canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
+                            try:
+                                resp = storage_service.s3.get_object(
+                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
+                                )
+                                with WandImage(blob=resp["Body"].read()) as img:
+                                    ExportService._composite_slot(canvas, img, slot, target_w, target_h)
+                            except Exception:
+                                continue
                         pdf_pages.append(canvas.make_blob(format="pdf"))
                 # Merge page PDFs with pypdf — empty MagickWand sequences raise
                 # "wand contains no iterators" on some ImageMagick builds.

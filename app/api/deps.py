@@ -15,6 +15,7 @@ from ..repositories.identity_repository import SqlAlchemyIdentityRegistrationRep
 from ..repositories.image_repository import SqlAlchemyImageRepository
 from ..repositories.render_job_repository import SqlAlchemyRenderJobRepository
 from ..repositories.sheet_slot_repository import SqlAlchemySheetSlotRepository
+from ..repositories.role_pack_repository import SqlAlchemyRolePackRepository
 from ..repositories.slot_rule_repository import SqlAlchemySlotRuleRepository
 from ..repositories.template_layout_repository import SqlAlchemyTemplateLayoutRepository
 from ..repositories.user_repository import SqlAlchemyUserRepository
@@ -23,6 +24,7 @@ from ..services.album_workflow_service import AlbumWorkflowService
 from ..services.auth_service import AuthService
 from ..services.event_type_service import EventTypeService
 from ..services.image_album_service import ImageAlbumService
+from ..services.role_pack_service import RolePackService
 from ..services.slot_assignment_service import SlotAssignmentService
 from ..services.slot_rule_service import SlotRuleService
 from ..services.template_catalog_service import TemplateCatalogService
@@ -180,3 +182,15 @@ def get_slot_assignment_service(
     images: SqlAlchemyImageRepository = Depends(get_image_repository),
 ) -> SlotAssignmentService:
     return SlotAssignmentService(sheets_slots, images)
+
+
+def get_role_pack_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyRolePackRepository:
+    return SqlAlchemyRolePackRepository(db)
+
+
+def get_role_pack_service(
+    packs: SqlAlchemyRolePackRepository = Depends(get_role_pack_repository),
+    albums: SqlAlchemyAlbumRepository = Depends(get_album_repository),
+    events: SqlAlchemyEventTypeRepository = Depends(get_event_type_repository),
+) -> RolePackService:
+    return RolePackService(packs=packs, albums=albums, events=events)

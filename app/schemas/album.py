@@ -23,6 +23,7 @@ class EventTypeBase(BaseModel):
     name: str
     slug: str
     description: Optional[str] = None
+    default_role_pack_slug: Optional[str] = None
 
 class EventTypeCreate(EventTypeBase):
     pass
@@ -157,6 +158,10 @@ class SlotRuleBase(BaseModel):
     logic_json: Optional[Dict] = None
     must_include: Optional[List[int]] = None
     must_not_include: Optional[List[int]] = None
+    must_include_roles: Optional[List[str]] = None
+    must_exclude_roles: Optional[List[str]] = None
+    scene_type: Optional[str] = None
+    chapter: Optional[str] = None
     min_faces: int = 0
     max_faces: Optional[int] = None
     min_quality_score: float = 0.0
@@ -171,6 +176,10 @@ class SlotRuleUpdate(BaseModel):
     logic_json: Optional[Dict] = None
     must_include: Optional[List[int]] = None
     must_not_include: Optional[List[int]] = None
+    must_include_roles: Optional[List[str]] = None
+    must_exclude_roles: Optional[List[str]] = None
+    scene_type: Optional[str] = None
+    chapter: Optional[str] = None
     min_faces: Optional[int] = None
     max_faces: Optional[int] = None
     min_quality_score: Optional[float] = None
@@ -209,14 +218,30 @@ class ImageResponse(BaseModel):
 # ----- IdentityRegistration -----
 class IdentityRegistrationBase(BaseModel):
     label: str
+    role_key: Optional[str] = None
+    role_pack_role_id: Optional[int] = None
+    group_key: Optional[str] = None
+    side: Optional[str] = None
+    related_to_id: Optional[int] = None
 
 class IdentityRegistrationCreate(IdentityRegistrationBase):
-    sample_face_ids: List[int]  # Face IDs to compute centroid from
+    sample_face_ids: List[int] = []  # Face IDs to compute centroid from
+
+class IdentityRegistrationUpdate(BaseModel):
+    label: Optional[str] = None
+    role_key: Optional[str] = None
+    role_pack_role_id: Optional[int] = None
+    group_key: Optional[str] = None
+    side: Optional[str] = None
+    related_to_id: Optional[int] = None
+    crop_previews: Optional[List[Dict[str, Any]]] = None
 
 class IdentityRegistrationResponse(IdentityRegistrationBase):
     id: int
     album_id: int
-    sample_image_ids: Optional[List[int]] = None
+    sample_image_ids: Optional[List] = None
+    crop_previews: Optional[List[Dict[str, Any]]] = None
+    has_centroid: Optional[bool] = None
     class Config:
         from_attributes = True
 

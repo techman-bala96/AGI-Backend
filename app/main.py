@@ -9,22 +9,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
-from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments
+from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments, role_packs
 from .core.config import settings
 from .db.session import Base, engine, AsyncSessionLocal
 from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
 from .models.models import EventType
 from .repositories.event_type_repository import SqlAlchemyEventTypeRepository
+from .repositories.role_pack_repository import SqlAlchemyRolePackRepository
+from .services.role_pack_seed import EVENT_TYPE_SEEDS
+from .services.role_pack_service import RolePackService
 
 logger = logging.getLogger("uvicorn.error")
 
 DEFAULT_EVENT_TYPES = [
-    ("Wedding", "wedding", "Wedding ceremony and reception"),
-    ("Engagement", "engagement", "Engagement shoot"),
-    ("Baby Shower", "baby-shower", "Baby shower event"),
-    ("Birthday", "birthday", "Birthday celebration"),
-    ("Anniversary", "anniversary", "Anniversary"),
-    ("Corporate", "corporate", "Corporate event"),
+    (name, slug, desc, pack) for name, slug, desc, pack in EVENT_TYPE_SEEDS
 ]
 
 
@@ -70,17 +68,39 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Alembic migration failed: %s", e)
 
-    # Seed default event types if table is empty (so event_type_id=1 exists for albums)
+    # Seed default event types + role packs
     try:
         async with AsyncSessionLocal() as db:
             events = SqlAlchemyEventTypeRepository(db)
-            if not await events.list_ordered_by_name():
-                for name, slug, desc in DEFAULT_EVENT_TYPES:
-                    await events.add(EventType(name=name, slug=slug, description=desc))
-                await events.commit()
-                logger.info("Seeded default event types.")
+            existing = await events.list_ordered_by_name()
+            existing_slugs = {e.slug for e in existing}
+            added = 0
+            for name, slug, desc, pack_slug in DEFAULT_EVENT_TYPES:
+                if slug in existing_slugs:
+                    # Backfill default_role_pack_slug when missing
+                    for e in existing:
+                        if e.slug == slug and not getattr(e, "default_role_pack_slug", None):
+                            e.default_role_pack_slug = pack_slug
+                    continue
+                await events.add(
+                    EventType(
+                        name=name,
+                        slug=slug,
+                        description=desc,
+                        default_role_pack_slug=pack_slug,
+                    )
+                )
+                added += 1
+            await events.commit()
+            if added:
+                logger.info("Seeded %s event types.", added)
+
+            packs = SqlAlchemyRolePackRepository(db)
+            created = await RolePackService(packs).ensure_seeded()
+            if created:
+                logger.info("Seeded %s role packs.", created)
     except Exception as e:
-        logger.warning("Could not seed event types: %s", e)
+        logger.warning("Could not seed event types / role packs: %s", e)
 
     yield
 
@@ -117,6 +137,7 @@ app.include_router(images.router, prefix=f"{settings.API_V1_STR}/images", tags=[
 app.include_router(registration.router, prefix=f"{settings.API_V1_STR}/registration", tags=["registration"])
 app.include_router(slot_rules.router, prefix=f"{settings.API_V1_STR}/slot-rules", tags=["slot-rules"])
 app.include_router(slot_assignments.router, prefix=f"{settings.API_V1_STR}/slot-assignments", tags=["slot-assignments"])
+app.include_router(role_packs.router, prefix=f"{settings.API_V1_STR}/role-packs", tags=["role-packs"])
 
 
 @app.get("/")

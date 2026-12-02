@@ -30,18 +30,65 @@ class EventType(Base):
     name = Column(String, unique=True)
     slug = Column(String, unique=True)
     description = Column(String, nullable=True)
+    default_role_pack_slug = Column(String, nullable=True)
+
+
+class RolePack(Base):
+    """Per-event relationship / role vocabulary (wedding, birthday, corporate, …)."""
+    __tablename__ = "role_packs"
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String, unique=True, index=True)
+    name = Column(String)
+    description = Column(String, nullable=True)
+    version = Column(String, default="1.0")
+    is_system = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    roles = relationship("RolePackRole", back_populates="pack", cascade="all, delete-orphan")
+
+
+class RolePackRole(Base):
+    __tablename__ = "role_pack_roles"
+    id = Column(Integer, primary_key=True, index=True)
+    role_pack_id = Column(Integer, ForeignKey("role_packs.id", ondelete="CASCADE"), index=True)
+    key = Column(String, index=True)  # e.g. groom, birthday_person
+    label = Column(String)
+    group_key = Column(String, nullable=True)  # couple, bride_family, …
+    side = Column(String, nullable=True)  # bride | groom | None
+    is_exclude_default = Column(Boolean, default=False)  # photographer etc.
+    sort_order = Column(Integer, default=0)
+    is_custom = Column(Boolean, default=False)
+    album_id = Column(Integer, ForeignKey("albums.id"), nullable=True)  # custom roles scoped to album
+
+    pack = relationship("RolePack", back_populates="roles")
+
+
+class AlbumRolePack(Base):
+    """Albums may attach one or more role packs (multi-day events)."""
+    __tablename__ = "album_role_packs"
+    id = Column(Integer, primary_key=True, index=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    role_pack_id = Column(Integer, ForeignKey("role_packs.id", ondelete="CASCADE"), index=True)
+    is_primary = Column(Boolean, default=False)
 
 
 class IdentityRegistration(Base):
     __tablename__ = "identity_registrations"
     id = Column(Integer, primary_key=True, index=True)
     album_id = Column(Integer, ForeignKey("albums.id"))
-    label = Column(String)  # "Groom", "Bride", "GroomFather", etc.
-    face_embeddings_avg = _embedding_col(512, nullable=True)  # Centroid (REAL[] / vector)
-    sample_image_ids = Column(JSON)  # List of image/face IDs used for registration
+    label = Column(String)  # display name (may be PII-encrypted)
+    role_key = Column(String, nullable=True, index=True)  # pack role key, e.g. groom
+    role_pack_role_id = Column(Integer, ForeignKey("role_pack_roles.id"), nullable=True)
+    group_key = Column(String, nullable=True)
+    side = Column(String, nullable=True)
+    related_to_id = Column(Integer, ForeignKey("identity_registrations.id"), nullable=True)
+    crop_previews = Column(JSON, nullable=True)  # [{key, bbox, preview_url}]
+    face_embeddings_avg = _embedding_col(512, nullable=True)
+    sample_image_ids = Column(JSON)  # List of image/face IDs or sample keys
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     album = relationship("Album", back_populates="identity_registrations")
+    related_to = relationship("IdentityRegistration", remote_side=[id])
 
 class Album(Base):
     __tablename__ = "albums"
@@ -140,6 +187,11 @@ class SlotRule(Base):
     logic_json = Column(JSON, nullable=True)  # Expression tree AND/OR/NOT with identity refs
     must_include = Column(ARRAY(Integer), nullable=True)  # IdentityRegistration IDs
     must_not_include = Column(ARRAY(Integer), nullable=True)
+    # Role keys from ATU slot_brief — resolved to identity IDs at match / sync time
+    must_include_roles = Column(JSON, nullable=True)  # ["groom", "bride"]
+    must_exclude_roles = Column(JSON, nullable=True)  # ["photographer"]
+    scene_type = Column(String, nullable=True)
+    chapter = Column(String, nullable=True)
     min_faces = Column(Integer, default=0)
     max_faces = Column(Integer, nullable=True)
     min_quality_score = Column(Float, default=0.0)
