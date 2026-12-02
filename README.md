@@ -29,6 +29,15 @@
    ```bash
    python -m scripts.init_db
    ```
+7. **(Optional)** Seed SAMPLE albums (Wedding, Reception, Engagement, Baby Shower, Valaikappu, Birthday, Corporate) with face roles + slot briefs:
+   ```bash
+   python -m scripts.seed_sample_albums
+   # replace existing SAMPLE albums:
+   python -m scripts.seed_sample_albums --force
+   # after ATU `python -m scripts.seed_sample_templates`:
+   python -m scripts.seed_sample_albums --from-atu
+   ```
+   Fixtures live under `fixtures/sample_albums/`. Inventory / load docs: project `docs/sample-albums-ready.md`.
 
 Then start the API: `uvicorn app.main:app --reload`
 

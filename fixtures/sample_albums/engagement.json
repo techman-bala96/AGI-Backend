@@ -1,0 +1,231 @@
+{
+  "id": "a1111111-1111-4111-8111-111111111103",
+  "key": "engagement",
+  "event_type": "Engagement",
+  "event_type_slug": "engagement",
+  "role_pack_slug": "engagement",
+  "orientation": "Landscape",
+  "sheet_size": "12x36",
+  "style_type": "Sample Nichayathartham",
+  "title": "SAMPLE \u2014 Engagement / Nichayathartham",
+  "slot_count": 3,
+  "identity_count": 7,
+  "atu_template_id": "a1111111-1111-4111-8111-111111111103",
+  "sheet_count": 1,
+  "album_size": "12x36",
+  "agi_orientation": "LANDSCAPE",
+  "identities": [
+    {
+      "label": "Karthik (Fianc\u00e9)",
+      "role_key": "groom",
+      "group_key": "couple",
+      "side": "groom"
+    },
+    {
+      "label": "Priya (Fianc\u00e9e)",
+      "role_key": "bride",
+      "group_key": "couple",
+      "side": "bride"
+    },
+    {
+      "label": "Bride-side Father",
+      "role_key": "bride_father",
+      "group_key": "bride_family",
+      "side": "bride"
+    },
+    {
+      "label": "Bride-side Mother",
+      "role_key": "bride_mother",
+      "group_key": "bride_family",
+      "side": "bride"
+    },
+    {
+      "label": "Groom-side Father",
+      "role_key": "groom_father",
+      "group_key": "groom_family",
+      "side": "groom"
+    },
+    {
+      "label": "Groom-side Mother",
+      "role_key": "groom_mother",
+      "group_key": "groom_family",
+      "side": "groom"
+    },
+    {
+      "label": "Studio Photographer",
+      "role_key": "photographer",
+      "group_key": "ops",
+      "side": null
+    }
+  ],
+  "blueprint": {
+    "template_id": "a1111111-1111-4111-8111-111111111103",
+    "event_type": "Engagement",
+    "orientation": "Landscape",
+    "sheet_size": "12x36",
+    "style_type": "Sample Nichayathartham",
+    "canvas": {
+      "width": 3600,
+      "height": 1200
+    },
+    "slots": [
+      {
+        "slot_name": "slot-engagement-ring-exchange",
+        "bbox": {
+          "x": 80,
+          "y": 80,
+          "w": 1700,
+          "h": 1040
+        },
+        "bbox_norm": {
+          "x": 0.022222222222222223,
+          "y": 0.06666666666666667,
+          "w": 0.4722222222222222,
+          "h": 0.8666666666666667
+        },
+        "instruction_text": "Ring exchange close-up \u2014 fianc\u00e9 and fianc\u00e9e (2 faces).",
+        "slot_brief": {
+          "scene_type": "ring",
+          "chapter": "engagement",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "ring_exchange_pair"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "pose_type": "close_up",
+          "required_objects": [
+            "ring"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-engagement-ring-exchange__scene=ring__roles=groom+bride+ring_exchange_pair__faces=2__pose=close_up__objects=ring__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 0,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-engagement-couple",
+        "bbox": {
+          "x": 1860,
+          "y": 80,
+          "w": 800,
+          "h": 1040
+        },
+        "bbox_norm": {
+          "x": 0.5166666666666667,
+          "y": 0.06666666666666667,
+          "w": 0.2222222222222222,
+          "h": 0.8666666666666667
+        },
+        "instruction_text": "Engagement couple portrait \u2014 2 people, full body.",
+        "slot_brief": {
+          "scene_type": "couple",
+          "chapter": "engagement",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "pose_type": "full_body",
+          "required_objects": [],
+          "free_text": null,
+          "raw_layer_name": "slot-engagement-couple__scene=couple__roles=groom+bride__faces=2__pose=full_body__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 1,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-engagement-family-group",
+        "bbox": {
+          "x": 2740,
+          "y": 80,
+          "w": 780,
+          "h": 1040
+        },
+        "bbox_norm": {
+          "x": 0.7611111111111111,
+          "y": 0.06666666666666667,
+          "w": 0.21666666666666667,
+          "h": 0.8666666666666667
+        },
+        "instruction_text": "Both-side family group with couple (6\u201310 people).",
+        "slot_brief": {
+          "scene_type": "family_group",
+          "chapter": "engagement",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 6,
+          "max_faces": 10,
+          "pose_type": "full_body",
+          "required_objects": [],
+          "free_text": null,
+          "raw_layer_name": "slot-engagement-family-group__scene=family_group__roles=groom+bride+bride_father+bride_mother+groom_father+groom_mother__faces=6-10__pose=full_body__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 2,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      }
+    ],
+    "instruction_convention_version": "atu-slot-brief-v1"
+  },
+  "demo_mechanisms": {
+    "templates_psd_slots": true,
+    "face_registration_roles": true,
+    "slot_briefing": true
+  }
+}

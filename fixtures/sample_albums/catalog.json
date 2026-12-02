@@ -1,0 +1,665 @@
+{
+  "version": "1.0",
+  "convention": "atu-slot-brief-v1",
+  "contracts": {
+    "agi_backend_pr": "https://github.com/techman-bala96/AGI-Backend/pull/3",
+    "atu_backend_pr": "https://github.com/techman-bala96/ATU-Backend/pull/1"
+  },
+  "samples": [
+    {
+      "id": "a1111111-1111-4111-8111-111111111101",
+      "key": "wedding",
+      "event_type": "Wedding",
+      "event_type_slug": "wedding",
+      "role_pack_slug": "wedding",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Muhurtham Classic",
+      "title": "SAMPLE \u2014 Wedding / Muhurtham",
+      "slot_count": 3,
+      "identity_count": 7,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111101",
+      "slots": [
+        {
+          "slot_name": "slot-muhurtham-couple-portrait",
+          "scene_type": "couple",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Couple portrait of bride and groom (exactly 2 people) in full body at mandap."
+        },
+        {
+          "slot_name": "slot-muhurtham-thaali",
+          "scene_type": "thaali",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Close-up of thaali tying \u2014 bride and groom only (2 faces)."
+        },
+        {
+          "slot_name": "slot-muhurtham-family-group",
+          "scene_type": "family_group",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother"
+          ],
+          "min_faces": 6,
+          "max_faces": 10,
+          "instruction_text": "Family group photo: couple + both sets of parents (6\u201310 people). Include bride and groom."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Arjun (Groom)",
+          "role_key": "groom"
+        },
+        {
+          "label": "Meera (Bride)",
+          "role_key": "bride"
+        },
+        {
+          "label": "Bride Father",
+          "role_key": "bride_father"
+        },
+        {
+          "label": "Bride Mother",
+          "role_key": "bride_mother"
+        },
+        {
+          "label": "Groom Father",
+          "role_key": "groom_father"
+        },
+        {
+          "label": "Groom Mother",
+          "role_key": "groom_mother"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111102",
+      "key": "reception",
+      "event_type": "Reception",
+      "event_type_slug": "reception",
+      "role_pack_slug": "reception",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Reception Evening",
+      "title": "SAMPLE \u2014 Wedding Reception",
+      "slot_count": 4,
+      "identity_count": 7,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111102",
+      "slots": [
+        {
+          "slot_name": "slot-reception-front-entrance",
+          "scene_type": "entrance",
+          "must_include_roles": [
+            "host",
+            "hostess",
+            "groom",
+            "bride"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "instruction_text": "Wide shot of reception venue front entrance with d\u00e9cor \u2014 host/hostess or couple (2\u20134 people)."
+        },
+        {
+          "slot_name": "slot-reception-stage-couple",
+          "scene_type": "stage",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Stage couple portrait \u2014 bride and groom (2 people) on dias."
+        },
+        {
+          "slot_name": "slot-reception-cake-cut",
+          "scene_type": "cake",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "cake_cut_participant"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "instruction_text": "Cake cutting \u2014 couple (2\u20134 faces) with cake in frame."
+        },
+        {
+          "slot_name": "slot-reception-guest-line",
+          "scene_type": "guest_line",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "vip_guest"
+          ],
+          "min_faces": 3,
+          "max_faces": 6,
+          "instruction_text": "Guest greeting line \u2014 couple + VIP guest (3\u20136 people)."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Arjun (Groom)",
+          "role_key": "groom"
+        },
+        {
+          "label": "Meera (Bride)",
+          "role_key": "bride"
+        },
+        {
+          "label": "Reception Host",
+          "role_key": "host"
+        },
+        {
+          "label": "Reception Hostess",
+          "role_key": "hostess"
+        },
+        {
+          "label": "VIP Uncle",
+          "role_key": "vip_guest"
+        },
+        {
+          "label": "Cake Helper",
+          "role_key": "cake_cut_participant"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111103",
+      "key": "engagement",
+      "event_type": "Engagement",
+      "event_type_slug": "engagement",
+      "role_pack_slug": "engagement",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Nichayathartham",
+      "title": "SAMPLE \u2014 Engagement / Nichayathartham",
+      "slot_count": 3,
+      "identity_count": 7,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111103",
+      "slots": [
+        {
+          "slot_name": "slot-engagement-ring-exchange",
+          "scene_type": "ring",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "ring_exchange_pair"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Ring exchange close-up \u2014 fianc\u00e9 and fianc\u00e9e (2 faces)."
+        },
+        {
+          "slot_name": "slot-engagement-couple",
+          "scene_type": "couple",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Engagement couple portrait \u2014 2 people, full body."
+        },
+        {
+          "slot_name": "slot-engagement-family-group",
+          "scene_type": "family_group",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother"
+          ],
+          "min_faces": 6,
+          "max_faces": 10,
+          "instruction_text": "Both-side family group with couple (6\u201310 people)."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Karthik (Fianc\u00e9)",
+          "role_key": "groom"
+        },
+        {
+          "label": "Priya (Fianc\u00e9e)",
+          "role_key": "bride"
+        },
+        {
+          "label": "Bride-side Father",
+          "role_key": "bride_father"
+        },
+        {
+          "label": "Bride-side Mother",
+          "role_key": "bride_mother"
+        },
+        {
+          "label": "Groom-side Father",
+          "role_key": "groom_father"
+        },
+        {
+          "label": "Groom-side Mother",
+          "role_key": "groom_mother"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111104",
+      "key": "baby_shower",
+      "event_type": "Baby Shower",
+      "event_type_slug": "baby-shower",
+      "role_pack_slug": "baby_shower",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Baby Shower Soft",
+      "title": "SAMPLE \u2014 Baby Shower",
+      "slot_count": 4,
+      "identity_count": 7,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111104",
+      "slots": [
+        {
+          "slot_name": "slot-babyshower-mother-hero",
+          "scene_type": "portrait",
+          "must_include_roles": [
+            "expectant_mother"
+          ],
+          "min_faces": 1,
+          "max_faces": 1,
+          "instruction_text": "Hero portrait of expectant mother (1 person)."
+        },
+        {
+          "slot_name": "slot-babyshower-couple",
+          "scene_type": "couple",
+          "must_include_roles": [
+            "expectant_mother",
+            "partner"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Expectant mother with partner (2 people)."
+        },
+        {
+          "slot_name": "slot-babyshower-maternal-group",
+          "scene_type": "family_group",
+          "must_include_roles": [
+            "expectant_mother",
+            "mother_of_expectant",
+            "father_of_expectant"
+          ],
+          "min_faces": 3,
+          "max_faces": 6,
+          "instruction_text": "Maternal family group \u2014 mother of expectant + father + expectant mother (3\u20136 people)."
+        },
+        {
+          "slot_name": "slot-babyshower-friends",
+          "scene_type": "group",
+          "must_include_roles": [
+            "expectant_mother",
+            "friend_of_mother",
+            "hostess_of_shower"
+          ],
+          "min_faces": 3,
+          "max_faces": 8,
+          "instruction_text": "Friends of mother group with expectant mother (3\u20138 people)."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Lakshmi (Expectant Mother)",
+          "role_key": "expectant_mother"
+        },
+        {
+          "label": "Vikram (Partner)",
+          "role_key": "partner"
+        },
+        {
+          "label": "Mother of Expectant",
+          "role_key": "mother_of_expectant"
+        },
+        {
+          "label": "Father of Expectant",
+          "role_key": "father_of_expectant"
+        },
+        {
+          "label": "Hostess of Shower",
+          "role_key": "hostess_of_shower"
+        },
+        {
+          "label": "Best Friend",
+          "role_key": "friend_of_mother"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111105",
+      "key": "valaikappu",
+      "event_type": "Valaikappu",
+      "event_type_slug": "valaikappu",
+      "role_pack_slug": "baby_shower",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Valaikappu Ritual",
+      "title": "SAMPLE \u2014 Valaikappu",
+      "slot_count": 4,
+      "identity_count": 8,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111105",
+      "slots": [
+        {
+          "slot_name": "slot-valaikappu-bangle-ritual",
+          "scene_type": "bangle",
+          "must_include_roles": [
+            "expectant_mother",
+            "bangle_ritual_lead"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "instruction_text": "Bangle / valai ritual \u2014 expectant mother + ritual lead (2\u20134 people), bangles visible."
+        },
+        {
+          "slot_name": "slot-valaikappu-with-mil",
+          "scene_type": "blessing",
+          "must_include_roles": [
+            "expectant_mother",
+            "mother_in_law"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Expectant mother with mother-in-law (2 people)."
+        },
+        {
+          "slot_name": "slot-valaikappu-women-group",
+          "scene_type": "family_group",
+          "must_include_roles": [
+            "expectant_mother",
+            "grandmother",
+            "aunt",
+            "mother_of_expectant"
+          ],
+          "min_faces": 4,
+          "max_faces": 8,
+          "instruction_text": "Women elders blessing group \u2014 grandmother, aunt, mother of expectant + mother (4\u20138 people)."
+        },
+        {
+          "slot_name": "slot-valaikappu-partner-join",
+          "scene_type": "couple",
+          "must_include_roles": [
+            "expectant_mother",
+            "partner"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Partner joins expectant mother after ritual (2 people)."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Divya (Expectant Mother)",
+          "role_key": "expectant_mother"
+        },
+        {
+          "label": "Suresh (Partner)",
+          "role_key": "partner"
+        },
+        {
+          "label": "Bangle Ritual Lead",
+          "role_key": "bangle_ritual_lead"
+        },
+        {
+          "label": "Mother-in-law",
+          "role_key": "mother_in_law"
+        },
+        {
+          "label": "Grandmother",
+          "role_key": "grandmother"
+        },
+        {
+          "label": "Aunt",
+          "role_key": "aunt"
+        },
+        {
+          "label": "Mother of Expectant",
+          "role_key": "mother_of_expectant"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111106",
+      "key": "birthday",
+      "event_type": "Birthday",
+      "event_type_slug": "birthday",
+      "role_pack_slug": "birthday",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Birthday Party",
+      "title": "SAMPLE \u2014 Birthday",
+      "slot_count": 4,
+      "identity_count": 9,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111106",
+      "slots": [
+        {
+          "slot_name": "slot-birthday-stage-hero",
+          "scene_type": "stage",
+          "must_include_roles": [
+            "birthday_person",
+            "mother",
+            "father"
+          ],
+          "min_faces": 1,
+          "max_faces": 3,
+          "instruction_text": "Birthday stage hero \u2014 birthday person with parents (1\u20133 people)."
+        },
+        {
+          "slot_name": "slot-birthday-cake-cut",
+          "scene_type": "cake",
+          "must_include_roles": [
+            "birthday_person",
+            "cake_helper"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "instruction_text": "Cake cutting \u2014 birthday person + cake helper (2\u20134 faces) with cake."
+        },
+        {
+          "slot_name": "slot-birthday-family-group",
+          "scene_type": "family_group",
+          "must_include_roles": [
+            "birthday_person",
+            "mother",
+            "father",
+            "sibling",
+            "grandmother"
+          ],
+          "min_faces": 4,
+          "max_faces": 8,
+          "instruction_text": "Family group \u2014 birthday person + parents + sibling + grandmother (4\u20138 people)."
+        },
+        {
+          "slot_name": "slot-birthday-friends",
+          "scene_type": "group",
+          "must_include_roles": [
+            "birthday_person",
+            "best_friend",
+            "classmate_lead"
+          ],
+          "min_faces": 3,
+          "max_faces": 10,
+          "instruction_text": "Friends group with birthday person (3\u201310 people)."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Aadhya (Birthday Child)",
+          "role_key": "birthday_person"
+        },
+        {
+          "label": "Mother",
+          "role_key": "mother"
+        },
+        {
+          "label": "Father",
+          "role_key": "father"
+        },
+        {
+          "label": "Sibling",
+          "role_key": "sibling"
+        },
+        {
+          "label": "Grandmother",
+          "role_key": "grandmother"
+        },
+        {
+          "label": "Best Friend",
+          "role_key": "best_friend"
+        },
+        {
+          "label": "Classmate Lead",
+          "role_key": "classmate_lead"
+        },
+        {
+          "label": "Cake Helper",
+          "role_key": "cake_helper"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    },
+    {
+      "id": "a1111111-1111-4111-8111-111111111107",
+      "key": "corporate",
+      "event_type": "Corporate",
+      "event_type_slug": "corporate",
+      "role_pack_slug": "corporate",
+      "orientation": "Landscape",
+      "sheet_size": "12x36",
+      "style_type": "Sample Corporate Award Night",
+      "title": "SAMPLE \u2014 Corporate",
+      "slot_count": 4,
+      "identity_count": 10,
+      "atu_template_id": "a1111111-1111-4111-8111-111111111107",
+      "slots": [
+        {
+          "slot_name": "slot-corporate-keynote",
+          "scene_type": "stage",
+          "must_include_roles": [
+            "keynote_speaker",
+            "ceo"
+          ],
+          "min_faces": 1,
+          "max_faces": 2,
+          "instruction_text": "Keynote on stage \u2014 keynote speaker and/or CEO (1\u20132 people)."
+        },
+        {
+          "slot_name": "slot-corporate-award",
+          "scene_type": "award",
+          "must_include_roles": [
+            "award_recipient",
+            "award_presenter"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "instruction_text": "Award moment \u2014 recipient + presenter (2 people)."
+        },
+        {
+          "slot_name": "slot-corporate-leadership",
+          "scene_type": "group",
+          "must_include_roles": [
+            "ceo",
+            "cxo",
+            "board_member"
+          ],
+          "min_faces": 3,
+          "max_faces": 6,
+          "instruction_text": "Leadership group \u2014 CEO + CXO + board member (3\u20136 people)."
+        },
+        {
+          "slot_name": "slot-corporate-team",
+          "scene_type": "group",
+          "must_include_roles": [
+            "department_head",
+            "team_lead",
+            "employee"
+          ],
+          "min_faces": 4,
+          "max_faces": 12,
+          "instruction_text": "Department team photo (4\u201312 people) \u2014 head + lead + employees."
+        }
+      ],
+      "identities": [
+        {
+          "label": "Ananya Rao (CEO)",
+          "role_key": "ceo"
+        },
+        {
+          "label": "CXO Guest",
+          "role_key": "cxo"
+        },
+        {
+          "label": "Board Member",
+          "role_key": "board_member"
+        },
+        {
+          "label": "Keynote Speaker",
+          "role_key": "keynote_speaker"
+        },
+        {
+          "label": "Award Recipient",
+          "role_key": "award_recipient"
+        },
+        {
+          "label": "Award Presenter",
+          "role_key": "award_presenter"
+        },
+        {
+          "label": "Dept Head",
+          "role_key": "department_head"
+        },
+        {
+          "label": "Team Lead",
+          "role_key": "team_lead"
+        },
+        {
+          "label": "Employee Attendee",
+          "role_key": "employee"
+        },
+        {
+          "label": "Studio Photographer",
+          "role_key": "photographer"
+        }
+      ]
+    }
+  ]
+}

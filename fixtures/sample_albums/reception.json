@@ -1,0 +1,283 @@
+{
+  "id": "a1111111-1111-4111-8111-111111111102",
+  "key": "reception",
+  "event_type": "Reception",
+  "event_type_slug": "reception",
+  "role_pack_slug": "reception",
+  "orientation": "Landscape",
+  "sheet_size": "12x36",
+  "style_type": "Sample Reception Evening",
+  "title": "SAMPLE \u2014 Wedding Reception",
+  "slot_count": 4,
+  "identity_count": 7,
+  "atu_template_id": "a1111111-1111-4111-8111-111111111102",
+  "sheet_count": 1,
+  "album_size": "12x36",
+  "agi_orientation": "LANDSCAPE",
+  "identities": [
+    {
+      "label": "Arjun (Groom)",
+      "role_key": "groom",
+      "group_key": "couple",
+      "side": "groom"
+    },
+    {
+      "label": "Meera (Bride)",
+      "role_key": "bride",
+      "group_key": "couple",
+      "side": "bride"
+    },
+    {
+      "label": "Reception Host",
+      "role_key": "host",
+      "group_key": "hosts",
+      "side": null
+    },
+    {
+      "label": "Reception Hostess",
+      "role_key": "hostess",
+      "group_key": "hosts",
+      "side": null
+    },
+    {
+      "label": "VIP Uncle",
+      "role_key": "vip_guest",
+      "group_key": "guests",
+      "side": null
+    },
+    {
+      "label": "Cake Helper",
+      "role_key": "cake_cut_participant",
+      "group_key": "stage",
+      "side": null
+    },
+    {
+      "label": "Studio Photographer",
+      "role_key": "photographer",
+      "group_key": "ops",
+      "side": null
+    }
+  ],
+  "blueprint": {
+    "template_id": "a1111111-1111-4111-8111-111111111102",
+    "event_type": "Reception",
+    "orientation": "Landscape",
+    "sheet_size": "12x36",
+    "style_type": "Sample Reception Evening",
+    "canvas": {
+      "width": 3600,
+      "height": 1200
+    },
+    "slots": [
+      {
+        "slot_name": "slot-reception-front-entrance",
+        "bbox": {
+          "x": 60,
+          "y": 60,
+          "w": 1400,
+          "h": 1080
+        },
+        "bbox_norm": {
+          "x": 0.016666666666666666,
+          "y": 0.05,
+          "w": 0.3888888888888889,
+          "h": 0.9
+        },
+        "instruction_text": "Wide shot of reception venue front entrance with d\u00e9cor \u2014 host/hostess or couple (2\u20134 people).",
+        "slot_brief": {
+          "scene_type": "entrance",
+          "chapter": "reception",
+          "must_include_roles": [
+            "host",
+            "hostess",
+            "groom",
+            "bride"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "pose_type": "full_body",
+          "required_objects": [
+            "decor",
+            "entrance"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-reception-front-entrance__scene=entrance__roles=host+hostess+groom+bride__faces=2-4__pose=full_body__exclude=photographer__objects=decor+entrance",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 0,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-reception-stage-couple",
+        "bbox": {
+          "x": 1540,
+          "y": 60,
+          "w": 1000,
+          "h": 1080
+        },
+        "bbox_norm": {
+          "x": 0.42777777777777776,
+          "y": 0.05,
+          "w": 0.2777777777777778,
+          "h": 0.9
+        },
+        "instruction_text": "Stage couple portrait \u2014 bride and groom (2 people) on dias.",
+        "slot_brief": {
+          "scene_type": "stage",
+          "chapter": "reception",
+          "must_include_roles": [
+            "groom",
+            "bride"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 2,
+          "pose_type": "full_body",
+          "required_objects": [
+            "stage"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-reception-stage-couple__scene=stage__roles=groom+bride__faces=2__pose=full_body__objects=stage__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 1,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-reception-cake-cut",
+        "bbox": {
+          "x": 2620,
+          "y": 60,
+          "w": 920,
+          "h": 520
+        },
+        "bbox_norm": {
+          "x": 0.7277777777777777,
+          "y": 0.05,
+          "w": 0.25555555555555554,
+          "h": 0.43333333333333335
+        },
+        "instruction_text": "Cake cutting \u2014 couple (2\u20134 faces) with cake in frame.",
+        "slot_brief": {
+          "scene_type": "cake",
+          "chapter": "reception",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "cake_cut_participant"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 2,
+          "max_faces": 4,
+          "pose_type": "half_body",
+          "required_objects": [
+            "cake"
+          ],
+          "free_text": null,
+          "raw_layer_name": "slot-reception-cake-cut__scene=cake__roles=groom+bride+cake_cut_participant__faces=2-4__pose=half_body__objects=cake__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 2,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      },
+      {
+        "slot_name": "slot-reception-guest-line",
+        "bbox": {
+          "x": 2620,
+          "y": 620,
+          "w": 920,
+          "h": 520
+        },
+        "bbox_norm": {
+          "x": 0.7277777777777777,
+          "y": 0.5166666666666667,
+          "w": 0.25555555555555554,
+          "h": 0.43333333333333335
+        },
+        "instruction_text": "Guest greeting line \u2014 couple + VIP guest (3\u20136 people).",
+        "slot_brief": {
+          "scene_type": "guest_line",
+          "chapter": "reception",
+          "must_include_roles": [
+            "groom",
+            "bride",
+            "vip_guest"
+          ],
+          "must_exclude_roles": [
+            "photographer"
+          ],
+          "min_faces": 3,
+          "max_faces": 6,
+          "pose_type": "full_body",
+          "required_objects": [],
+          "free_text": null,
+          "raw_layer_name": "slot-reception-guest-line__scene=guest_line__roles=groom+bride+vip_guest__faces=3-6__pose=full_body__exclude=photographer",
+          "source": "sample_fixture"
+        },
+        "mask_type": "alpha",
+        "vector_path": null,
+        "mask_path": null,
+        "transform_matrix": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        "z_index": 3,
+        "blend_mode": "normal",
+        "overlaps_with": []
+      }
+    ],
+    "instruction_convention_version": "atu-slot-brief-v1"
+  },
+  "demo_mechanisms": {
+    "templates_psd_slots": true,
+    "face_registration_roles": true,
+    "slot_briefing": true
+  }
+}
