@@ -107,8 +107,8 @@ class AvailableTemplateResponse(BaseModel):
     orientation: str
     version: str
     style_tags: Optional[List[str]] = None
-    # Gambit catalog fields (Traditional/Candy funnel) — optional until ATU tags packs
-    style_family: Optional[str] = None  # Traditional | Candy
+    # Gambit catalog fields (Traditional/Candid funnel) — optional until ATU tags packs
+    style_family: Optional[str] = None  # traditional | candid
     sheet_size: Optional[str] = None
     resolution_dpi: Optional[int] = None
     bit_depth: Optional[int] = None

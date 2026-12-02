@@ -65,7 +65,7 @@ async def update_album(
 async def get_available_templates(
     album_id: int,
     style_family: Optional[str] = Query(
-        default=None, description="Traditional | Candy style family"
+        default=None, description="traditional | candid style family"
     ),
     style_type: Optional[str] = Query(
         default=None, description="Exact ATU style_type when known"

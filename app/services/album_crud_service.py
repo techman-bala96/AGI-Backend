@@ -138,16 +138,22 @@ class AlbumCrudService:
 
 
 def _derive_style_family(style_type: str | None) -> str | None:
-    """Map ATU style_type → Traditional | Candy. Unlabeled packs default to Candy."""
+    """Map ATU style_type → traditional | candid. Unlabeled packs default to candid."""
     if not style_type or not str(style_type).strip():
-        return "Candy"
+        return "candid"
     v = str(style_type).strip().lower()
-    if v == "candy" or v.startswith("candy") or " candy" in f" {v}":
-        return "Candy"
+    if (
+        v == "candid"
+        or v.startswith("candid")
+        or " candid" in f" {v}"
+        or v == "candy"
+        or v.startswith("candy")
+    ):
+        return "candid"
     if v == "traditional" or v.startswith("traditional") or "traditional" in v:
-        return "Traditional"
-    # Unknown designer label — leave as Candy per catalog default for unlabeled packs
-    return "Candy"
+        return "traditional"
+    # Unknown designer label — leave as candid per catalog default for unlabeled packs
+    return "candid"
 
 
 def _matches_style_family(style_type: str | None, family: str) -> bool:
