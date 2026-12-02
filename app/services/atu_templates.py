@@ -27,13 +27,31 @@ def _orientation_to_atu(orientation: str) -> str:
     return orientation
 
 
-def list_templates(*, event_type: str, orientation: str, sheet_size: str | None) -> list[dict]:
-    query = {
+def list_templates(
+    *,
+    event_type: str,
+    orientation: str,
+    sheet_size: str | None = None,
+    style_type: str | None = None,
+    resolution_dpi: int | None = None,
+    bit_depth: int | None = None,
+    color_mode: str | None = None,
+) -> list[dict]:
+    """Fetch ATU templates. Extra catalog params are forwarded for future ATU filters."""
+    query: dict[str, str] = {
         "event_type": event_type,
         "orientation": _orientation_to_atu(orientation),
     }
     if sheet_size:
         query["sheet_size"] = sheet_size
+    if style_type:
+        query["style_type"] = style_type
+    if resolution_dpi is not None:
+        query["resolution_dpi"] = str(resolution_dpi)
+    if bit_depth is not None:
+        query["bit_depth"] = str(bit_depth)
+    if color_mode:
+        query["color_mode"] = color_mode
     qs = parse.urlencode(query)
     url = f"{settings.ATU_API_BASE_URL}/templates/?{qs}"
     result = _json_get(url)
