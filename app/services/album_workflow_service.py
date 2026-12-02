@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from ..core.pii_encryption import decrypt_pii, encrypt_pii
 from ..models.models import (
@@ -13,6 +14,7 @@ from ..models.models import (
     RenderJob,
     Sheet,
     Slot,
+    SlotRule,
     Template,
     TemplateSheet,
 )
@@ -31,6 +33,7 @@ from ..services.atu_templates import get_template as atu_get_template
 from ..services.export import export_service
 from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
+from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
 from ..worker import celery_app
@@ -97,15 +100,29 @@ class AlbumWorkflowService:
             w_pct = float(bbox_norm.get("w", (float(bbox.get("w", 0)) / canvas_w))) * 100.0
             h_pct = float(bbox_norm.get("h", (float(bbox.get("h", 0)) / canvas_h))) * 100.0
             instruction_text = slot.get("instruction_text")
+            slot_name = slot.get("slot_name", f"slot_{idx}")
+            raw_brief = slot.get("slot_brief")
+            if isinstance(raw_brief, dict):
+                slot_brief = raw_brief
+            elif raw_brief is None:
+                slot_brief = None
+            else:
+                # Pydantic model dumped oddly
+                slot_brief = getattr(raw_brief, "model_dump", lambda: None)()
+            instructions = build_slot_instructions(
+                instruction_text=instruction_text,
+                slot_brief=slot_brief,
+                slot_name=slot_name,
+            )
             frames.append(
                 {
-                    "slot_id": slot.get("slot_name", f"slot_{idx}"),
+                    "slot_id": slot_name,
                     "x_pct": x_pct,
                     "y_pct": y_pct,
                     "w_pct": w_pct,
                     "h_pct": h_pct,
                     "z_index": int(slot.get("z_index", idx)),
-                    "instructions": {"text": instruction_text} if instruction_text else {},
+                    "instructions": instructions,
                 }
             )
 
@@ -150,6 +167,7 @@ class AlbumWorkflowService:
                 fr = ts.layout_json
             for j, frame in enumerate(fr):
                 slot_id_str = frame.get("slot_id", f"slot_{j}")
+                instructions = frame.get("instructions") or {}
                 slot = Slot(
                     sheet_id=sheet.id,
                     slot_id_in_layout=slot_id_str,
@@ -158,25 +176,194 @@ class AlbumWorkflowService:
                     width_pct=float(frame.get("w_pct", frame.get("width_pct", 100))),
                     height_pct=float(frame.get("h_pct", frame.get("height_pct", 100))),
                     z_index=int(frame.get("z_index", j)),
-                    instructions=frame.get("instructions"),
+                    instructions=instructions,
                 )
                 await self._sheets_slots.add_slot(slot)
+                await self._sheets_slots.flush()
+                # Seed SlotRule from ATU slot_brief (roles resolved later after Faces step)
+                fields = rule_fields_from_instructions(instructions)
+                rule = SlotRule(
+                    slot_id=slot.id,
+                    must_include_roles=fields["must_include_roles"] or None,
+                    must_exclude_roles=fields["must_exclude_roles"] or None,
+                    min_faces=fields["min_faces"],
+                    max_faces=fields["max_faces"],
+                    pose_type=fields["pose_type"],
+                    required_objects=fields["required_objects"] or None,
+                    scene_type=instructions.get("scene_type"),
+                    chapter=instructions.get("chapter"),
+                    priority=j,
+                    min_quality_score=0.12,
+                )
+                self._session.add(rule)
         await self._albums.commit()
         return {"message": "Template selected", "album_id": album_id, "template_id": template.id}
 
-    async def create_identity(self, album_id: int, label: str):
+    async def create_identity(
+        self,
+        album_id: int,
+        label: str,
+        *,
+        role_key: str | None = None,
+        role_pack_role_id: int | None = None,
+        group_key: str | None = None,
+        side: str | None = None,
+        related_to_id: int | None = None,
+    ):
         if not await self._albums.get_by_id(album_id):
             raise HTTPException(status_code=404, detail="Album not found")
+        rk = (role_key or "").strip().lower().replace(" ", "_").replace("-", "_") or None
         ident = IdentityRegistration(
             album_id=album_id,
             label=encrypt_pii(label) or label or "Unnamed",
+            role_key=rk,
+            role_pack_role_id=role_pack_role_id,
+            group_key=group_key,
+            side=side,
+            related_to_id=related_to_id,
             face_embeddings_avg=None,
             sample_image_ids=[],
+            crop_previews=[],
         )
         await self._identities.add(ident)
         await self._identities.commit()
         await self._identities.refresh(ident)
         return ident, label
+
+    async def update_identity(
+        self,
+        album_id: int,
+        identity_id: int,
+        *,
+        label: str | None = None,
+        role_key: str | None = None,
+        role_pack_role_id: int | None = None,
+        group_key: str | None = None,
+        side: str | None = None,
+        related_to_id: int | None = None,
+        crop_previews: list | None = None,
+    ):
+        ident = await self._identities.get_by_album_and_id(album_id, identity_id)
+        if not ident:
+            raise HTTPException(status_code=404, detail="Identity not found")
+        if label is not None:
+            ident.label = encrypt_pii(label) or label
+        if role_key is not None:
+            ident.role_key = role_key.strip().lower().replace(" ", "_").replace("-", "_") or None
+        if role_pack_role_id is not None:
+            ident.role_pack_role_id = role_pack_role_id
+        if group_key is not None:
+            ident.group_key = group_key
+        if side is not None:
+            ident.side = side
+        if related_to_id is not None:
+            ident.related_to_id = related_to_id
+        if crop_previews is not None:
+            ident.crop_previews = crop_previews
+        await self._identities.commit()
+        await self._identities.refresh(ident)
+        return ident
+
+    async def slot_briefing(self, album_id: int) -> list[dict[str, Any]]:
+        """Pre-upload per-slot briefing for M2 (instructions + role keys + resolved IDs)."""
+        if not await self._albums.get_by_id(album_id):
+            raise HTTPException(status_code=404, detail="Album not found")
+        identities = await self._identities.list_by_album(album_id)
+        role_to_ids: dict[str, list[int]] = {}
+        for ident in identities:
+            key = (ident.role_key or "").strip().lower()
+            if key:
+                role_to_ids.setdefault(key, []).append(ident.id)
+        sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
+        out: list[dict[str, Any]] = []
+        for sheet in sheets:
+            slots = await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id)
+            for slot in slots:
+                ins = slot.instructions if isinstance(slot.instructions, dict) else {}
+                include_roles = list(ins.get("must_include_roles") or [])
+                exclude_roles = list(ins.get("must_exclude_roles") or [])
+                out.append(
+                    {
+                        "sheet_id": sheet.id,
+                        "sheet_order": sheet.order,
+                        "slot_id": slot.id,
+                        "slot_name": slot.slot_id_in_layout,
+                        "instruction_text": ins.get("text"),
+                        "scene_type": ins.get("scene_type"),
+                        "chapter": ins.get("chapter"),
+                        "must_include_roles": include_roles,
+                        "must_exclude_roles": exclude_roles,
+                        "min_faces": ins.get("min_faces"),
+                        "max_faces": ins.get("max_faces"),
+                        "pose_type": ins.get("pose_type"),
+                        "required_objects": ins.get("required_objects") or [],
+                        "resolved_must_include_identity_ids": [
+                            iid for r in include_roles for iid in role_to_ids.get(r, [])
+                        ],
+                        "resolved_must_exclude_identity_ids": [
+                            iid for r in exclude_roles for iid in role_to_ids.get(r, [])
+                        ],
+                        "brief": ins.get("brief"),
+                        "status": slot.status,
+                        "image_id": slot.image_id,
+                    }
+                )
+        return out
+
+    async def sync_slot_rules_from_identities(self, album_id: int) -> dict[str, Any]:
+        """Resolve role keys on SlotRules to identity IDs after Faces registration."""
+        if not await self._albums.get_by_id(album_id):
+            raise HTTPException(status_code=404, detail="Album not found")
+        identities = await self._identities.list_by_album(album_id)
+        role_to_ids: dict[str, list[int]] = {}
+        for ident in identities:
+            key = (ident.role_key or "").strip().lower()
+            if key:
+                role_to_ids.setdefault(key, []).append(ident.id)
+        sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
+        updated = 0
+        for sheet in sheets:
+            slots = await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id)
+            for slot in slots:
+                result = await self._session.execute(select(SlotRule).where(SlotRule.slot_id == slot.id))
+                rule = result.scalars().first()
+                ins = slot.instructions if isinstance(slot.instructions, dict) else {}
+                include_roles = list(
+                    (rule.must_include_roles if rule and rule.must_include_roles else None)
+                    or ins.get("must_include_roles")
+                    or []
+                )
+                exclude_roles = list(
+                    (rule.must_exclude_roles if rule and rule.must_exclude_roles else None)
+                    or ins.get("must_exclude_roles")
+                    or []
+                )
+                include_ids = [iid for r in include_roles for iid in role_to_ids.get(r, [])]
+                exclude_ids = [iid for r in exclude_roles for iid in role_to_ids.get(r, [])]
+                if not rule:
+                    fields = rule_fields_from_instructions(ins)
+                    rule = SlotRule(
+                        slot_id=slot.id,
+                        must_include_roles=include_roles or None,
+                        must_exclude_roles=exclude_roles or None,
+                        must_include=include_ids or None,
+                        must_not_include=exclude_ids or None,
+                        min_faces=fields["min_faces"],
+                        max_faces=fields["max_faces"],
+                        pose_type=fields["pose_type"],
+                        required_objects=fields["required_objects"] or None,
+                        scene_type=ins.get("scene_type"),
+                        chapter=ins.get("chapter"),
+                    )
+                    self._session.add(rule)
+                else:
+                    rule.must_include = include_ids or rule.must_include
+                    rule.must_not_include = exclude_ids or rule.must_not_include
+                    rule.must_include_roles = include_roles or rule.must_include_roles
+                    rule.must_exclude_roles = exclude_roles or rule.must_exclude_roles
+                updated += 1
+        await self._albums.commit()
+        return {"message": "Slot rules synced from identities", "slots_updated": updated}
 
     async def list_identities(self, album_id: int) -> list[IdentityRegistration]:
         return await self._identities.list_by_album(album_id)

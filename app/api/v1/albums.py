@@ -90,14 +90,35 @@ async def select_template(
 
 class IdentityCreate(BaseModel):
     label: str
+    role_key: Optional[str] = None
+    role_pack_role_id: Optional[int] = None
+    group_key: Optional[str] = None
+    side: Optional[str] = None
+    related_to_id: Optional[int] = None
+
+
+class IdentityUpdate(BaseModel):
+    label: Optional[str] = None
+    role_key: Optional[str] = None
+    role_pack_role_id: Optional[int] = None
+    group_key: Optional[str] = None
+    side: Optional[str] = None
+    related_to_id: Optional[int] = None
+    crop_previews: Optional[list] = None
 
 
 class IdentityResponse(BaseModel):
     id: int
     album_id: int
     label: str
+    role_key: Optional[str] = None
+    role_pack_role_id: Optional[int] = None
+    group_key: Optional[str] = None
+    side: Optional[str] = None
+    related_to_id: Optional[int] = None
     has_centroid: bool
     sample_image_ids: Optional[list] = None
+    crop_previews: Optional[list] = None
 
 
 class SampleUploadUrlRequest(BaseModel):
@@ -113,20 +134,38 @@ class FinalizeFromSamplesRequest(BaseModel):
     sample_keys: List[str]
 
 
+def _identity_response(ident, label: str | None = None) -> IdentityResponse:
+    return IdentityResponse(
+        id=ident.id,
+        album_id=ident.album_id,
+        label=decrypt_pii(ident.label) or label or "",
+        role_key=ident.role_key,
+        role_pack_role_id=ident.role_pack_role_id,
+        group_key=ident.group_key,
+        side=ident.side,
+        related_to_id=ident.related_to_id,
+        has_centroid=ident.face_embeddings_avg is not None,
+        sample_image_ids=ident.sample_image_ids,
+        crop_previews=ident.crop_previews,
+    )
+
+
 @router.post("/{album_id}/identities", response_model=IdentityResponse)
 async def create_identity(
     album_id: int,
     payload: IdentityCreate,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    ident, label = await svc.create_identity(album_id, payload.label)
-    return IdentityResponse(
-        id=ident.id,
-        album_id=ident.album_id,
-        label=decrypt_pii(ident.label) or label,
-        has_centroid=ident.face_embeddings_avg is not None,
-        sample_image_ids=ident.sample_image_ids,
+    ident, label = await svc.create_identity(
+        album_id,
+        payload.label,
+        role_key=payload.role_key,
+        role_pack_role_id=payload.role_pack_role_id,
+        group_key=payload.group_key,
+        side=payload.side,
+        related_to_id=payload.related_to_id,
     )
+    return _identity_response(ident, label)
 
 
 @router.get("/{album_id}/identities", response_model=List[IdentityResponse])
@@ -135,16 +174,46 @@ async def list_identities(
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
     items = await svc.list_identities(album_id)
-    return [
-        IdentityResponse(
-            id=i.id,
-            album_id=i.album_id,
-            label=decrypt_pii(i.label) or "",
-            has_centroid=i.face_embeddings_avg is not None,
-            sample_image_ids=i.sample_image_ids,
-        )
-        for i in items
-    ]
+    return [_identity_response(i) for i in items]
+
+
+@router.patch("/{album_id}/identities/{identity_id}", response_model=IdentityResponse)
+async def update_identity(
+    album_id: int,
+    identity_id: int,
+    payload: IdentityUpdate,
+    svc: AlbumWorkflowService = Depends(get_album_workflow_service),
+):
+    ident = await svc.update_identity(
+        album_id,
+        identity_id,
+        label=payload.label,
+        role_key=payload.role_key,
+        role_pack_role_id=payload.role_pack_role_id,
+        group_key=payload.group_key,
+        side=payload.side,
+        related_to_id=payload.related_to_id,
+        crop_previews=payload.crop_previews,
+    )
+    return _identity_response(ident)
+
+
+@router.get("/{album_id}/slot-briefing")
+async def get_slot_briefing(
+    album_id: int,
+    svc: AlbumWorkflowService = Depends(get_album_workflow_service),
+):
+    """Pre-upload M2 briefing: instruction_text + slot_brief fields per slot."""
+    return await svc.slot_briefing(album_id)
+
+
+@router.post("/{album_id}/sync-slot-rules")
+async def sync_slot_rules(
+    album_id: int,
+    svc: AlbumWorkflowService = Depends(get_album_workflow_service),
+):
+    """Resolve pack role keys on slot rules to registered identity IDs."""
+    return await svc.sync_slot_rules_from_identities(album_id)
 
 
 @router.post(
