@@ -1,8 +1,15 @@
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Float, JSON, DateTime, ARRAY, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-from pgvector.sqlalchemy import Vector
 from ..db.session import Base
+
+# Alembic creates REAL[] when pgvector is unavailable. Using pgvector's Vector()
+# type against REAL[] makes asyncpg receive a string and fail on write
+# ("a sized iterable container expected (got type 'str')"). ARRAY(Float)
+# matches the fallback schema and still works if columns are later migrated
+# to vector.
+def _embedding_col(dim: int, nullable: bool = True):
+    return Column(ARRAY(Float), nullable=nullable)
 
 
 class User(Base):
@@ -30,7 +37,7 @@ class IdentityRegistration(Base):
     id = Column(Integer, primary_key=True, index=True)
     album_id = Column(Integer, ForeignKey("albums.id"))
     label = Column(String)  # "Groom", "Bride", "GroomFather", etc.
-    face_embeddings_avg = Column(Vector(512))  # Centroid vector (pgvector)
+    face_embeddings_avg = _embedding_col(512, nullable=True)  # Centroid (REAL[] / vector)
     sample_image_ids = Column(JSON)  # List of image/face IDs used for registration
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -157,7 +164,7 @@ class Image(Base):
     aspect_ratio = Column(Float, nullable=True)
     resolution = Column(JSON, nullable=True)
     technical_metadata = Column(JSON, nullable=True)
-    scene_embedding = Column(Vector(1280), nullable=True)  # OpenCLIP ViT-H/14
+    scene_embedding = _embedding_col(1280, nullable=True)  # OpenCLIP ViT-H/14
     quality_score = Column(Float, default=0.0)
     status = Column(String, default="UPLOADED")  # UPLOADED, ANALYZED, ERROR
     cull_status = Column(String, nullable=True)  # active, culled (set by culling service)
@@ -186,7 +193,7 @@ class Face(Base):
     id = Column(Integer, primary_key=True, index=True)
     image_id = Column(Integer, ForeignKey("images.id"))
     bounding_box = Column(JSON)
-    embedding = Column(Vector(512))  # ArcFace
+    embedding = _embedding_col(512, nullable=True)  # ArcFace
     smile_score = Column(Float, nullable=True)
     eye_open_score = Column(Float, nullable=True)  # 0=closed, 1=open (FaceMesh EAR)
     landmarks = Column(JSON, nullable=True)

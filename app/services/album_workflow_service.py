@@ -255,7 +255,7 @@ class AlbumWorkflowService:
             "CONFIGURING_TEMPLATE_SELECTED",
             "READY_FOR_AUTO_FILL",
             "AUTO_FILL_RUNNING",
-            "AUTO_FILLED",
+            "AUTO_FILLED",  # show after generate so dashboard isn't empty
             "RENDER_RUNNING",
             "QUEUED",
             "PROCESSING",

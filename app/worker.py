@@ -33,6 +33,26 @@ celery_app.conf.result_serializer = "json"
 celery_app.conf.accept_content = ["json"]
 
 
+def _run_coro(coro):
+    """Run an async coroutine on a fresh event loop and dispose the async engine.
+
+    Celery solo/prefork workers reuse the process; leaving AsyncEngine connections
+    bound to a closed loop causes: Task got Future attached to a different loop.
+    """
+    from .db.session import engine as async_engine
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        try:
+            loop.run_until_complete(async_engine.dispose())
+        except Exception:
+            pass
+        loop.close()
+
+
 async def _preprocess_image_async(image_id: int):
     from .services.storage import storage_service
     from .services.ai.face import face_intelligence
@@ -123,22 +143,12 @@ async def _preprocess_image_async(image_id: int):
 
 @celery_app.task(name="preprocess_image")
 def preprocess_image(image_id: int):
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        return loop.run_until_complete(_preprocess_image_async(image_id))
-    finally:
-        loop.close()
+    return _run_coro(_preprocess_image_async(image_id))
 
 
 @celery_app.task(name="batch_process_album")
 def batch_process_album(album_id: int):
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        return loop.run_until_complete(_batch_process_async(album_id))
-    finally:
-        loop.close()
+    return _run_coro(_batch_process_async(album_id))
 
 
 async def _batch_process_async(album_id: int):
@@ -150,16 +160,11 @@ async def _batch_process_async(album_id: int):
 
 @celery_app.task(name="auto_fill_album", bind=True)
 def auto_fill_album(self, album_id: int):
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     try:
-        result = loop.run_until_complete(_auto_fill_async(album_id))
-        return result
+        return _run_coro(_auto_fill_async(album_id))
     except Exception:
-        loop.run_until_complete(_set_album_status(album_id, "FAILED"))
+        _run_coro(_set_album_status(album_id, "FAILED"))
         raise
-    finally:
-        loop.close()
 
 
 async def _auto_fill_async(album_id: int):
@@ -189,12 +194,7 @@ def render_album_task(self, album_id: int, job_id: int):
     from .services.export import export_service
     _job_id_out, err = export_service.render_album_to_s3_sync(album_id, job_id)
     if err:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(_mark_render_failed(job_id, err))
-        finally:
-            loop.close()
+        _run_coro(_mark_render_failed(job_id, err))
         raise RuntimeError(err)
     return f"Render completed job {job_id}"
 

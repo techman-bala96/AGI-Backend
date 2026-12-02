@@ -61,13 +61,37 @@ class ExportService:
             img.contrast_stretch(black_point=0.0, white_point=float(adj["contrast"]))
 
     @staticmethod
+    def _normalize_color(value: str | None) -> str:
+        """Convert UI/API color values into something Wand Color() accepts.
+
+        Frontend hexToRgb returns \"R,G,B\" (e.g. \"241,245,249\") which ImageMagick
+        rejects as \"Unrecognized color string\". Prefer hex; otherwise wrap as rgb().
+        """
+        if not value:
+            return "white"
+        s = str(value).strip()
+        if not s:
+            return "white"
+        if s.startswith("#") or s.lower().startswith("rgb") or s.lower() in ("white", "black", "transparent"):
+            return s
+        # "241,245,249" or "241, 245, 249"
+        parts = [p.strip() for p in s.split(",")]
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            r, g, b = (max(0, min(255, int(p))) for p in parts)
+            return f"rgb({r},{g},{b})"
+        return s
+
+    @staticmethod
     def _sheet_background(album, sheet):
         bg = album.background_config or {}
         overrides = bg.get("per_sheet_overrides") or {}
         sheet_bg = overrides.get(sheet.order) or overrides.get(str(sheet.order))
         if sheet_bg:
-            return sheet_bg.get("rgb") or sheet_bg.get("hex") or sheet.background_rgb
-        return bg.get("global_default_rgb") or bg.get("global_default_hex") or sheet.background_rgb or "white"
+            raw = sheet_bg.get("hex") or sheet_bg.get("rgb") or sheet.background_rgb
+        else:
+            # Prefer hex over rgb — UI sends both and rgb is comma-separated
+            raw = bg.get("global_default_hex") or bg.get("global_default_rgb") or sheet.background_rgb or "white"
+        return ExportService._normalize_color(raw)
 
     @staticmethod
     def _slot_geometry(slot, target_w, target_h):
@@ -246,17 +270,22 @@ class ExportService:
                                     img.rotate(slot.rotation)
                                 canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
                         pdf_pages.append(canvas.make_blob(format="pdf"))
-                combined = io.BytesIO()
+                # Merge page PDFs with pypdf — empty MagickWand sequences raise
+                # "wand contains no iterators" on some ImageMagick builds.
                 if pdf_pages:
-                    with WandImage() as container:
-                        for page_blob in pdf_pages:
-                            with WandImage(blob=page_blob) as p:
-                                container.sequence.append(p)
-                        combined.write(container.make_blob(format="pdf"))
+                    from pypdf import PdfReader, PdfWriter
+
+                    writer = PdfWriter()
+                    for page_blob in pdf_pages:
+                        reader = PdfReader(io.BytesIO(page_blob))
+                        for page in reader.pages:
+                            writer.add_page(page)
+                    combined = io.BytesIO()
+                    writer.write(combined)
+                    pdf_bytes = combined.getvalue()
                 else:
                     with WandImage(width=target_w, height=target_h, background=Color("white")) as empty:
-                        combined.write(empty.make_blob(format="pdf"))
-                pdf_bytes = combined.getvalue()
+                        pdf_bytes = empty.make_blob(format="pdf")
                 pdf_bytes = wrap_pdf_x(pdf_bytes)  # PDF/X-4 output intent when PDF_X_OUTPUT=True
                 pdf_key = storage_service.key_render(album_id, job_id, "album.pdf")
                 storage_service.s3.put_object(
@@ -275,10 +304,22 @@ class ExportService:
                 await repo.commit()
                 return job_id, None
 
+        # Celery workers must not reuse a shared event loop / async engine across
+        # tasks — connections stick to the loop that created them.
+        from ..db.session import engine as async_engine
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
         try:
-            return asyncio.get_event_loop().run_until_complete(_run())
+            return loop.run_until_complete(_run())
         except Exception as e:
             return None, str(e)
+        finally:
+            try:
+                loop.run_until_complete(async_engine.dispose())
+            except Exception:
+                pass
+            loop.close()
 
 
 export_service = ExportService()
