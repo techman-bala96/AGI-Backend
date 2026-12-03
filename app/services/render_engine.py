@@ -189,7 +189,7 @@ def _slot(image: Image.Image, name: str, params: dict) -> tuple[Image.Image, str
                 pixels[width - 1 - x, y] = rgb
         return draw, None
     if name in {"shape", "radius", "shadow", "blend"}:
-        return image, None
+        return image, f"Op '{name}' is in the schema and was kept, but this build does not change pixels for it yet."
     return image, f"Op '{name}' on slot is not in the schema."
 
 

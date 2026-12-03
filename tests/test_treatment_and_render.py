@@ -121,6 +121,11 @@ def test_chunked_upload_rebuilds_the_original(tmp_path):
     assert uploads.complete("up-1") == payload
 
 
+def test_schema_op_without_pixels_is_named():
+    _image_out, problems = apply_ops(_image(), [{"scope": "slot", "op": "shadow", "params": {}}], target="full")
+    assert any("does not change pixels" in item for item in problems)
+
+
 def test_unknown_render_op_is_named():
     _image_out, problems = apply_ops(_image(), [{"scope": "photo", "op": "magic", "params": {}}], target="full")
     assert any("magic" in item for item in problems)
