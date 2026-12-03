@@ -180,6 +180,7 @@ class SlotAssignmentUpdate(BaseModel):
     crop_data: Optional[Dict] = None
     rotation: Optional[float] = None
     filter_data: Optional[Dict] = None
+    swap: bool = False
 
 class SheetResponse(BaseModel):
     id: int
@@ -251,6 +252,8 @@ class ImageResponse(BaseModel):
     filename: Optional[str] = None
     status: str
     quality_score: float = 0.0
+    cull_status: Optional[str] = None
+    technical_metadata: Optional[Dict] = None
     width: Optional[int] = None
     height: Optional[int] = None
     class Config:

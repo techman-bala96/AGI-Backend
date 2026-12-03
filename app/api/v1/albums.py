@@ -280,8 +280,8 @@ async def trigger_auto_fill(
     album_id: int,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    await svc.trigger_auto_fill(album_id)
-    return {"message": "Auto-fill started", "album_id": album_id}
+    note = await svc.trigger_auto_fill(album_id)
+    return {"message": note or "Auto-fill finished", "album_id": album_id}
 
 
 @router.post("/{album_id}/render")

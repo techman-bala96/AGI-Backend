@@ -1,0 +1,346 @@
+"""Global photo-to-slot assignment.
+
+No photo is used twice. An exact people match wins. When none exists, the
+best unused photo is still placed and the slot is flagged as a partial match.
+Optional slots with nothing good stay empty so the layout can hide them.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+MAIN_ROLES = {"bride", "groom", "birthday_person", "mother", "baby"}
+
+
+@dataclass
+class PhotoIn:
+    id: str
+    people: set[str] = field(default_factory=set)
+    names: dict[str, str] = field(default_factory=dict)
+    unregistered_faces: int = 0
+    face_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
+    width: int = 1000
+    height: int = 1000
+    quality: float = 0.5
+    culled: bool = False
+    corrupt: bool = False
+    shot_type: str = "portrait"
+    look: str = "both"
+    event_ok: bool = True
+    low_res: bool = False
+    ambiguous: set[str] = field(default_factory=set)
+    face_too_small: bool = False
+
+
+@dataclass
+class SlotIn:
+    id: str
+    required: set[str] = field(default_factory=set)
+    names: dict[str, str] = field(default_factory=dict)
+    roles: set[str] = field(default_factory=set)
+    min_count: int = 0
+    max_count: int = 99
+    aspect: float = 1.0
+    optional: bool = False
+    look: str = "both"
+    avoid_shot: str = ""
+    order: int = 0
+
+
+@dataclass
+class Placement:
+    slot_id: str
+    photo_id: str | None
+    match: str
+    missing: list[str]
+    warning: str
+    score: float
+
+
+def crop_containing(
+    width: int,
+    height: int,
+    box: tuple[float, float, float, float],
+    aspect: float,
+) -> tuple[float, float, float, float] | None:
+    """Return a crop (x, y, w, h) in pixels of `aspect` that contains `box`.
+
+    None when the protected region cannot fit without being cut.
+    """
+    if width <= 0 or height <= 0 or aspect <= 0:
+        return None
+    bx, by, bw, bh = box
+    if bw <= 1 or bh <= 1:
+        return None
+    if bw / bh > aspect:
+        cw, ch = bw, bw / aspect
+    else:
+        ch, cw = bh, bh * aspect
+    cw *= 1.06
+    ch *= 1.06
+    if cw > width or ch > height:
+        if bw / bh > aspect:
+            cw, ch = bw, bw / aspect
+        else:
+            ch, cw = bh, bh * aspect
+        if cw > width + 0.5 or ch > height + 0.5:
+            return None
+    cx, cy = bx + bw / 2, by + bh / 2
+    x, y = cx - cw / 2, cy - ch / 2
+    x = min(max(0.0, x), width - cw)
+    y = min(max(0.0, y), height - ch)
+    if x > bx + 0.5 or y > by + 0.5 or x + cw < bx + bw - 0.5 or y + ch < by + bh - 0.5:
+        return None
+    return (x, y, cw, ch)
+
+
+def protected_box(width: int, height: int, faces: list[tuple[float, float, float, float]]) -> tuple[float, float, float, float] | None:
+    """Expand face boxes to hair, shoulders and torso. Faces are pixels (x, y, w, h)."""
+    if not faces:
+        return None
+    x0, y0, x1, y1 = width, height, 0.0, 0.0
+    for x, y, w, h in faces:
+        x0 = min(x0, x - 0.45 * w)
+        y0 = min(y0, y - 0.55 * h)
+        x1 = max(x1, x + w + 0.45 * w)
+        y1 = max(y1, y + h + 1.6 * h)
+    x0 = max(0.0, x0)
+    y0 = max(0.0, y0)
+    x1 = min(float(width), x1)
+    y1 = min(float(height), y1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def crop_fits(photo: PhotoIn, aspect: float) -> bool:
+    if photo.corrupt or photo.width < 2 or photo.height < 2:
+        return False
+    if not photo.face_boxes:
+        return True
+    box = protected_box(photo.width, photo.height, photo.face_boxes)
+    if box is None:
+        return False
+    return crop_containing(photo.width, photo.height, box, aspect) is not None
+
+
+def _name(slot: SlotIn, person_id: str) -> str:
+    return slot.names.get(person_id, person_id.replace("_", " ").title())
+
+
+def _count_conflict(slot: SlotIn) -> str:
+    n = len(slot.required)
+    if n and slot.max_count < n:
+        return f"This hole allows at most {slot.max_count} faces but {n} people are required."
+    if n and slot.min_count > n:
+        return f"This hole asks for at least {slot.min_count} faces but only {n} people are required."
+    return ""
+
+
+def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
+    """Return score, match kind, missing names. None when the photo cannot be used here."""
+    if photo.culled or photo.corrupt or not crop_fits(photo, slot.aspect):
+        return None
+    required = set(slot.required)
+    present = set(photo.people)
+    missing_ids = sorted(required - present)
+    covered = required & present
+    kind = "exact" if required and not missing_ids else "partial"
+    if not required:
+        kind = "exact" if slot.min_count <= (len(present) or photo.unregistered_faces or 1) <= slot.max_count else "partial"
+    # Ambiguous twin: do not call it exact.
+    if covered & photo.ambiguous:
+        kind = "partial"
+    count = len(present) + photo.unregistered_faces
+    if count == 0 and photo.face_boxes:
+        count = len(photo.face_boxes)
+    count_ok = slot.min_count <= count <= max(slot.max_count, len(required) or slot.max_count)
+    if required and not missing_ids and not count_ok and len(required) <= slot.max_count:
+        kind = "partial"
+    score = 0.0
+    if kind == "exact" and required:
+        score += 1000
+    elif covered:
+        score += 200 * (len(covered) / max(1, len(required)))
+    elif not required:
+        score += 120
+    else:
+        score += 15  # usable, but none of the required people
+    for pid in covered:
+        score += 80 if _is_main(slot, pid) else 25
+    if count_ok:
+        score += 40
+    elif required and len(present) > slot.max_count:
+        score += 8
+    score += max(0.0, photo.quality) * 30
+    if slot.look and photo.look and slot.look != "both" and photo.look not in (slot.look, "both"):
+        score -= 20
+    else:
+        score += 10
+    if slot.avoid_shot and photo.shot_type == slot.avoid_shot:
+        score -= 30
+    if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
+        score -= 35
+    if not photo.event_ok:
+        score -= 40
+    if photo.low_res:
+        score -= 10
+    if photo.face_too_small:
+        score -= 25
+    if covered & photo.ambiguous:
+        score -= 50
+    # Optional holes refuse a weak fill.
+    if slot.optional and score < 80:
+        return None
+    missing = [_name(slot, pid) for pid in missing_ids]
+    return score, kind, missing
+
+
+def _is_main(slot: SlotIn, person_id: str) -> bool:
+    blob = f"{person_id} {slot.names.get(person_id, '')}".lower()
+    if any(token in blob for token in ("father", "mother", "parent", "sister", "brother")):
+        return False
+    return any(token in blob for token in ("bride", "groom", "birthday"))
+
+
+def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
+    """Minimum-cost assignment. Rectangular matrices are padded."""
+    if not cost or not cost[0]:
+        return []
+    n, m = len(cost), len(cost[0])
+    size = max(n, m)
+    inf = 1e12
+    a = [[inf] * size for _ in range(size)]
+    for i in range(n):
+        for j in range(m):
+            a[i][j] = cost[i][j]
+    u = [0.0] * (size + 1)
+    v = [0.0] * (size + 1)
+    p = [0] * (size + 1)
+    way = [0] * (size + 1)
+    for i in range(1, size + 1):
+        p[0] = i
+        j0 = 0
+        minv = [inf] * (size + 1)
+        used = [False] * (size + 1)
+        while True:
+            used[j0] = True
+            i0 = p[j0]
+            delta = inf
+            j1 = 0
+            for j in range(1, size + 1):
+                if used[j]:
+                    continue
+                cur = a[i0 - 1][j - 1] - u[i0] - v[j]
+                if cur < minv[j]:
+                    minv[j] = cur
+                    way[j] = j0
+                if minv[j] < delta:
+                    delta = minv[j]
+                    j1 = j
+            for j in range(size + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+            if j0 == 0:
+                break
+    pairs = []
+    for j in range(1, size + 1):
+        if p[j] and p[j] <= n and j <= m and a[p[j] - 1][j - 1] < inf / 2:
+            pairs.append((p[j] - 1, j - 1))
+    return pairs
+
+
+def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
+    """One global assignment. Photos are never reused."""
+    slots = sorted(slots, key=lambda s: s.order)
+    usable = [p for p in photos if not p.culled and not p.corrupt]
+    # Column per photo plus one "leave empty" column.
+    width = len(usable) + 1
+    empty_col = len(usable)
+    cost: list[list[float]] = []
+    detail: list[list[tuple[float, str, list[str]] | None]] = []
+    for slot in slots:
+        row_cost = []
+        row_detail = []
+        for photo in usable:
+            scored = _score(slot, photo)
+            row_detail.append(scored)
+            if scored is None:
+                row_cost.append(1e9)
+            else:
+                row_cost.append(-scored[0])
+        # Leaving a required hole empty is worse than a weak positive score.
+        # Leaving an optional hole empty beats a weak fill.
+        row_cost.append(-5.0 if slot.optional else 50.0)
+        row_detail.append(None)
+        cost.append(row_cost)
+        detail.append(row_detail)
+    chosen = {slot_i: photo_i for slot_i, photo_i in hungarian_min(cost)} if cost else {}
+    used: set[int] = set()
+    placements: list[Placement] = []
+    for i, slot in enumerate(slots):
+        photo_i = chosen.get(i, empty_col)
+        if photo_i == empty_col or photo_i in used or photo_i >= len(usable):
+            warning = _count_conflict(slot)
+            if not usable:
+                warning = (warning + " " if warning else "") + "No usable photo is left."
+            elif slot.optional:
+                warning = (warning + " " if warning else "") + "Nothing good enough for this optional hole. Hide it or pick another layout."
+            else:
+                warning = (warning + " " if warning else "") + "No remaining photo can fit this hole without cutting someone or repeating a photo."
+            placements.append(Placement(slot.id, None, "empty" if not slot.optional else "hidden", [], warning.strip(), 0))
+            continue
+        used.add(photo_i)
+        scored = detail[i][photo_i]
+        assert scored is not None
+        score, kind, missing = scored
+        photo = usable[photo_i]
+        bits = []
+        conflict = _count_conflict(slot)
+        if conflict:
+            bits.append(conflict)
+            kind = "partial"
+        if missing:
+            bits.append("Partial match: missing " + ", ".join(missing))
+            kind = "partial"
+        if photo.ambiguous & (slot.required & photo.people):
+            bits.append("Partial match: this face is very similar to a sibling, confirm who it is.")
+            kind = "partial"
+        if photo.low_res:
+            bits.append("This photo is below 300 dpi at the hole size.")
+        if not photo.event_ok:
+            bits.append("This photo may be from a different event.")
+        if photo.face_too_small:
+            bits.append("A face in this photo is too small to identify.")
+        if slot.look not in ("", "both") and photo.look not in (slot.look, "both", ""):
+            bits.append(f"Look mismatch: hole wants {slot.look}, photo is {photo.look}.")
+        if not bits and kind == "exact":
+            bits.append("")
+        placements.append(Placement(slot.id, photo.id, kind, missing, " ".join(b for b in bits if b).strip(), score))
+    # Suggestion when there are fewer usable photos than holes.
+    if slots and len(usable) < len(slots):
+        for place in placements:
+            if place.photo_id is None:
+                extra = f"Only {len(usable)} usable photo(s) for {len(slots)} holes. Choose a smaller template. Photos are not repeated."
+                place.warning = (place.warning + " " + extra).strip()
+    return placements
+
+
+def guard_swap(assignments: dict[str, str | None], slot_id: str, photo_id: str, *, allow_swap: bool) -> tuple[str, str | None]:
+    """Block a duplicate placement, or name the other slot to exchange with."""
+    other = next((sid for sid, pid in assignments.items() if pid == photo_id and sid != slot_id), None)
+    if other and not allow_swap:
+        return "block", other
+    if other and allow_swap:
+        return "swap", other
+    return "ok", None

@@ -435,7 +435,7 @@ class AlbumWorkflowService:
         }
         await self._albums.commit()
 
-    async def trigger_auto_fill(self, album_id: int) -> None:
+    async def trigger_auto_fill(self, album_id: int) -> str:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
@@ -444,35 +444,188 @@ class AlbumWorkflowService:
         if _broker_up():
             try:
                 celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
-                return
+                return "Auto-fill queued"
             except Exception:
                 pass
-        await self._fill_slots_in_order(album_id)
+        note = await self._fill_slots_in_order(album_id)
         album.status = "AUTO_FILLED"
         await self._albums.commit()
+        return note
 
-    async def _fill_slots_in_order(self, album_id: int) -> None:
-        """Place uploaded photos into empty holes when the AI worker is offline."""
+    async def _fill_slots_in_order(self, album_id: int) -> str:
+        """Assign each usable photo to at most one hole. Exact people match, else a flagged partial."""
         from sqlalchemy import select
 
         from ..models.models import Image
+        from .fill_assign import PhotoIn, SlotIn, assign, crop_containing, protected_box
+        from .photo_assess import assess_bytes, group_duplicates
 
         images = list(
             (await self._session.execute(select(Image).where(Image.album_id == album_id).order_by(Image.id))).scalars()
         )
         if not images:
-            return
+            return "No photos uploaded."
+        records = []
+        for img in images:
+            meta = dict(img.technical_metadata or {})
+            if not meta.get("phash") and img.storage_path and storage_service.exists(img.storage_path):
+                try:
+                    report = assess_bytes(storage_service.get_bytes(img.storage_path), filename=img.filename or "")
+                except Exception:
+                    report = {"reject": True, "reasons": ["Could not read this file."], "quality": 0, "phash": None}
+                meta.update({k: v for k, v in report.items() if k != "face_boxes"})
+                meta["face_boxes"] = report.get("face_boxes") or []
+                img.technical_metadata = meta
+                img.quality_score = float(report.get("quality") or 0)
+                img.width = report.get("width") or img.width
+                img.height = report.get("height") or img.height
+                img.cull_status = "rejected" if report.get("reject") else "active"
+            records.append(
+                {
+                    "id": img.id,
+                    "phash": (img.technical_metadata or {}).get("phash"),
+                    "quality": img.quality_score or 0,
+                    "reject": img.cull_status == "rejected",
+                    "reasons": list((img.technical_metadata or {}).get("reasons") or []),
+                }
+            )
+        group_duplicates(records)
+        grouped = {row["id"]: row for row in records}
+        for img in images:
+            row = grouped.get(img.id) or {}
+            if row.get("cull") == "culled":
+                img.cull_status = "culled"
+                meta = dict(img.technical_metadata or {})
+                meta["reasons"] = row.get("reasons") or meta.get("reasons") or []
+                meta["duplicate_of"] = row.get("duplicate_of")
+                img.technical_metadata = meta
+
+        idents = list(
+            (await self._session.execute(select(IdentityRegistration).where(IdentityRegistration.album_id == album_id))).scalars()
+        )
+        by_role: dict[str, list[IdentityRegistration]] = {}
+        for ident in idents:
+            if ident.role_key:
+                by_role.setdefault(ident.role_key, []).append(ident)
+
+        def people_in(img: Image) -> set[str]:
+            meta = img.technical_metadata or {}
+            tagged = {str(i) for i in (meta.get("identity_ids") or [])}
+            if tagged:
+                return tagged
+            stem = (img.filename or "").lower().replace("-", "_").replace(" ", "_")
+            found = set()
+            for ident in idents:
+                key = (ident.role_key or "").lower()
+                if key and key in stem:
+                    found.add(str(ident.id))
+            return found
+
         sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
-        cursor = 0
+        slot_rows = []
+        locked: set[int] = set()
         for sheet in sheets:
-            slots = await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id)
-            for slot in slots:
-                if slot.image_id:
-                    continue
-                slot.image_id = images[cursor % len(images)].id
-                slot.status = "AUTO_FILLED"
-                cursor += 1
+            for slot in await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id):
+                slot_rows.append(slot)
+                if slot.status == "MANUAL_OVERRIDE" and slot.image_id:
+                    locked.add(slot.image_id)
+
+        needs: list[SlotIn] = []
+        slot_by_key: dict[str, Slot] = {}
+        for order, slot in enumerate(slot_rows):
+            if slot.id and slot.image_id in locked and slot.status == "MANUAL_OVERRIDE":
+                continue
+            ins = slot.instructions or {}
+            rule = (
+                await self._session.execute(select(SlotRule).where(SlotRule.slot_id == slot.id))
+            ).scalar_one_or_none()
+            required: set[str] = {str(i) for i in ((rule.must_include if rule else None) or [])}
+            roles = set(ins.get("must_include_roles") or [])
+            if rule and rule.must_include_roles:
+                roles |= set(rule.must_include_roles)
+            for role in roles:
+                for ident in by_role.get(role, []):
+                    required.add(str(ident.id))
+            names = {}
+            for ident in idents:
+                label = decrypt_pii(ident.label) or ident.role_key or f"Person {ident.id}"
+                names[str(ident.id)] = label
+            min_c = int(ins.get("min_faces") or 0)
+            max_c = int(ins.get("max_faces") if ins.get("max_faces") is not None else 99)
+            if rule and rule.min_faces:
+                min_c = max(min_c, int(rule.min_faces))
+            if rule and rule.max_faces:
+                max_c = int(rule.max_faces)
+            width = float(slot.width_pct or 10)
+            height = float(slot.height_pct or 10) or 1
+            aspect = (width / height) * (28 / 15)
+            needs.append(
+                SlotIn(
+                    id=str(slot.id),
+                    required=required,
+                    names=names,
+                    roles=roles,
+                    min_count=min_c,
+                    max_count=max_c,
+                    aspect=aspect,
+                    optional=bool(ins.get("optional")),
+                    order=order,
+                )
+            )
+            slot_by_key[str(slot.id)] = slot
+
+        photos = []
+        for img in images:
+            if img.id in locked:
+                continue
+            meta = img.technical_metadata or {}
+            boxes = [tuple(b) for b in (meta.get("face_boxes") or []) if isinstance(b, (list, tuple)) and len(b) == 4]
+            photos.append(
+                PhotoIn(
+                    id=str(img.id),
+                    people=people_in(img),
+                    face_boxes=boxes,
+                    width=int(img.width or meta.get("width") or 1),
+                    height=int(img.height or meta.get("height") or 1),
+                    quality=float(img.quality_score or 0),
+                    culled=img.cull_status in ("culled", "rejected"),
+                    low_res=bool(meta.get("low_res")),
+                    shot_type="group" if len(boxes) >= 3 else "portrait",
+                )
+            )
+        placements = assign(needs, photos)
+        note = ""
+        for place in placements:
+            slot = slot_by_key.get(place.slot_id)
+            if not slot:
+                continue
+            ins = dict(slot.instructions or {})
+            ins["fill"] = {"match": place.match, "missing": place.missing, "warning": place.warning}
+            slot.instructions = ins
+            if place.photo_id:
+                slot.image_id = int(place.photo_id)
+                slot.status = "PARTIAL" if place.match == "partial" else "AUTO_FILLED"
+                img = next(i for i in images if str(i.id) == place.photo_id)
+                meta = img.technical_metadata or {}
+                boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
+                box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
+                need = next(n for n in needs if n.id == place.slot_id)
+                crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
+                if crop:
+                    x, y, w, h = crop
+                    slot.crop_data = {
+                        "x": round(x / img.width * 100, 3),
+                        "y": round(y / img.height * 100, 3),
+                        "width": round(w / img.width * 100, 3),
+                        "height": round(h / img.height * 100, 3),
+                    }
+            else:
+                slot.image_id = None
+                slot.status = "HIDDEN" if place.match == "hidden" else "EMPTY"
+            if place.warning and "smaller template" in place.warning:
+                note = place.warning
         await self._session.commit()
+        return note or "Auto-fill finished. Each photo is used once."
 
     async def trigger_render(self, album_id: int) -> int:
         album = await self._albums.get_by_id(album_id)

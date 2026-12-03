@@ -46,12 +46,66 @@ class ImageAlbumService:
             exif=payload.exif,
             status="UPLOADED",
         )
+        self._score_image(db_image)
         await self._images.add(db_image)
+        await self._images.flush()
+        await self._regroup(album_id)
         await self._images.commit()
         await self._images.refresh(db_image)
         _queue("preprocess_image", [db_image.id])
         self._attach_preview(db_image)
         return db_image
+
+    def _score_image(self, img: Image) -> None:
+        from .photo_assess import assess_bytes
+
+        if not img.storage_path or not storage_service.exists(img.storage_path):
+            return
+        try:
+            report = assess_bytes(storage_service.get_bytes(img.storage_path), filename=img.filename or "")
+        except Exception:
+            report = {"reject": True, "reasons": ["Could not read this file."], "quality": 0.0, "phash": None, "width": 0, "height": 0}
+        img.technical_metadata = {k: v for k, v in report.items() if k != "face_boxes"}
+        img.technical_metadata["face_boxes"] = report.get("face_boxes") or []
+        img.quality_score = float(report.get("quality") or 0)
+        img.width = report.get("width") or img.width
+        img.height = report.get("height") or img.height
+        img.cull_status = "rejected" if report.get("reject") else "active"
+        img.status = "ANALYZED"
+
+    async def _regroup(self, album_id: int) -> None:
+        from .photo_assess import group_duplicates
+
+        rows = await self._images.list_by_album(album_id)
+        records = []
+        for img in rows:
+            meta = img.technical_metadata or {}
+            if not meta.get("phash"):
+                continue
+            records.append(
+                {
+                    "id": img.id,
+                    "phash": meta["phash"],
+                    "quality": img.quality_score or 0,
+                    "reject": img.cull_status == "rejected",
+                    "reasons": list(meta.get("reasons") or []),
+                }
+            )
+        group_duplicates(records)
+        by_id = {rec["id"]: rec for rec in records}
+        for img in rows:
+            rec = by_id.get(img.id)
+            if not rec or rec.get("reject"):
+                continue
+            meta = dict(img.technical_metadata or {})
+            if rec.get("cull") == "culled":
+                img.cull_status = "culled"
+                meta["reasons"] = rec.get("reasons") or []
+                meta["duplicate_of"] = rec.get("duplicate_of")
+            else:
+                img.cull_status = "active"
+                meta["duplicate_of"] = None
+            img.technical_metadata = meta
 
     def _attach_preview(self, img: Image) -> None:
         key = img.preview_url or img.storage_path
