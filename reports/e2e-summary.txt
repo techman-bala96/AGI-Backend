@@ -1,0 +1,4 @@
+18/19 scenarios passed.
+print_ready stays 0 because the sample photographs are about 1280 pixels wide and are not stretched to 300 dpi.
+Slots with no matching photograph stay empty. A mismatch is not placed.
+Failed: http_api_postgres.

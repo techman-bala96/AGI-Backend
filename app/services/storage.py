@@ -18,6 +18,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from ..core.config import settings
 
+# PR #9 local-objects path (studio_uploads / film_bridge). Also used as a fallback
+# when files were written before the var/storage layout existed.
+LOCAL_ROOT = Path(__file__).resolve().parents[2] / "storage" / "local-objects"
+
 logger = logging.getLogger(__name__)
 
 
@@ -71,6 +75,33 @@ class StorageService:
             raise ValueError("Invalid storage key")
         return path
 
+    def _legacy_path(self, key: str) -> Path:
+        safe = key.lstrip("/").replace("..", "")
+        path = (LOCAL_ROOT / safe).resolve()
+        if not str(path).startswith(str(LOCAL_ROOT.resolve())):
+            raise ValueError("Invalid storage key")
+        return path
+
+    def save_local(self, data: bytes, object_key: str) -> str:
+        path = self._legacy_path(object_key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return object_key
+
+    def local_path(self, object_key: str) -> Path | None:
+        if not object_key:
+            return None
+        for candidate in (self._legacy_path(object_key), self._path(object_key)):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def read_bytes(self, object_key: str) -> bytes:
+        local = self.local_path(object_key)
+        if local is not None:
+            return local.read_bytes()
+        return self.get_bytes(object_key)
+
     def sign(self, key: str, exp: int) -> str:
         msg = f"{key}:{exp}".encode()
         return hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()
@@ -105,6 +136,9 @@ class StorageService:
         return self.put_bytes(data, object_key, content_type)
 
     def get_bytes(self, object_key: str) -> bytes:
+        local = self.local_path(object_key)
+        if local is not None:
+            return local.read_bytes()
         if self.mode == "s3" and self.s3 is not None:
             resp = self.s3.get_object(Bucket=self.bucket_name, Key=object_key)
             return resp["Body"].read()
@@ -117,7 +151,7 @@ class StorageService:
                 return True
             except (ClientError, BotoCoreError):
                 return False
-        return self._path(object_key).is_file()
+        return self.local_path(object_key) is not None
 
     def get_presigned_url(self, object_key: str, expires_in: int = 3600) -> str:
         if not object_key:

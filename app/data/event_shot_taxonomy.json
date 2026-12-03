@@ -1,0 +1,3932 @@
+{
+  "version": 1,
+  "extendable": true,
+  "shot_types": {
+    "group_photo": {
+      "label": "Group photo",
+      "min_faces": 3,
+      "cues": [
+        "group",
+        "family",
+        "people"
+      ]
+    },
+    "couple_portrait": {
+      "label": "Couple portrait",
+      "min_faces": 2,
+      "max_faces": 2,
+      "cues": [
+        "couple"
+      ]
+    },
+    "portrait": {
+      "label": "Portrait",
+      "min_faces": 1,
+      "max_faces": 1,
+      "cues": [
+        "portrait"
+      ]
+    },
+    "cake_cutting": {
+      "label": "Cake cutting",
+      "min_faces": 1,
+      "subject_tags": [
+        "cake"
+      ],
+      "cues": [
+        "cake"
+      ]
+    },
+    "thaali_tying": {
+      "label": "Mangalsutra or thaali tying",
+      "min_faces": 1,
+      "subject_tags": [
+        "thaali"
+      ],
+      "cues": [
+        "thaali"
+      ]
+    },
+    "ring_exchange": {
+      "label": "Ring exchange",
+      "min_faces": 1,
+      "subject_tags": [
+        "rings"
+      ],
+      "cues": [
+        "rings",
+        "ring"
+      ]
+    },
+    "kolam_vilakku": {
+      "label": "Kolam or vilakku lighting",
+      "min_faces": 0,
+      "subject_tags": [
+        "vilakku"
+      ],
+      "cues": [
+        "vilakku",
+        "kolam",
+        "lamp"
+      ]
+    },
+    "ritual_shot": {
+      "label": "Ritual shot",
+      "min_faces": 1,
+      "cues": [
+        "ritual",
+        "ceremony",
+        "priest"
+      ]
+    },
+    "venue": {
+      "label": "Venue",
+      "min_faces": 0,
+      "max_faces": 0,
+      "subject_tags": [
+        "building"
+      ],
+      "cues": [
+        "building",
+        "venue",
+        "hall",
+        "stage"
+      ]
+    },
+    "details_props": {
+      "label": "Details and props",
+      "min_faces": 0,
+      "max_faces": 0,
+      "cues": [
+        "detail",
+        "prop",
+        "flowers",
+        "bangles"
+      ]
+    },
+    "candid": {
+      "label": "Candid",
+      "min_faces": 1,
+      "cues": [
+        "candid",
+        "walk",
+        "dance"
+      ]
+    },
+    "sea_ship": {
+      "label": "Sea or ship",
+      "min_faces": 0,
+      "cues": [
+        "sea",
+        "ship",
+        "boat",
+        "ocean"
+      ]
+    },
+    "ear_piercing": {
+      "label": "Ear piercing",
+      "min_faces": 1,
+      "cues": [
+        "piercing",
+        "ear"
+      ]
+    },
+    "nag_kattura": {
+      "label": "Nag kattura",
+      "min_faces": 1,
+      "cues": [
+        "naga",
+        "snake"
+      ]
+    }
+  },
+  "events": {
+    "wedding": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "venue",
+          "label": "Venue entrance, the building only",
+          "shot_type": "venue",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "building"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "vilakku",
+          "label": "Flowers and the vilakku",
+          "shot_type": "kolam_vilakku",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "vilakku",
+            "flowers"
+          ]
+        },
+        {
+          "order": 3,
+          "chapter": "welcome",
+          "label": "Welcome with thambalam and sandal paste",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "thambalam",
+            "sandalwood",
+            "kumkum"
+          ]
+        },
+        {
+          "order": 4,
+          "chapter": "mandap",
+          "label": "The wedding mandap",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "mandap"
+          ]
+        },
+        {
+          "order": 5,
+          "chapter": "bride_arrival",
+          "label": "Bride arrival",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "groom_arrival",
+          "label": "Groom arrival",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "first_rituals",
+          "label": "First rituals",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "kanya_vara",
+          "label": "Kanya and vara pooja",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 9,
+          "chapter": "muhurtham",
+          "label": "Muhurtham",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 10,
+          "chapter": "thaali",
+          "label": "Thaali kattuthal",
+          "shot_type": "thaali_tying",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "thaali"
+          ]
+        },
+        {
+          "order": 11,
+          "chapter": "metti",
+          "label": "Metti",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "metti"
+          ]
+        },
+        {
+          "order": 12,
+          "chapter": "kalasam",
+          "label": "Coconut and kalasam",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "coconut",
+            "kalasam"
+          ]
+        },
+        {
+          "order": 13,
+          "chapter": "saptapadi",
+          "label": "Saptapadi",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 14,
+          "chapter": "blessings",
+          "label": "Family blessings",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 15,
+          "chapter": "portraits",
+          "label": "Formal portraits",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 16,
+          "chapter": "candids",
+          "label": "Couple candids",
+          "shot_type": "candid",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 17,
+          "chapter": "sendoff",
+          "label": "Send-off",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "bride_father",
+            "bride_mother",
+            "bride_sister",
+            "bride_brother",
+            "bride_first_sister",
+            "bride_second_sister",
+            "bride_sister_son",
+            "bride_sister_daughter",
+            "bride_sister_husband",
+            "bride_brother_wife",
+            "bride_grandmother",
+            "bride_grandfather",
+            "bride_uncle",
+            "bride_aunt",
+            "groom_father",
+            "groom_mother",
+            "groom_sister",
+            "groom_brother",
+            "groom_first_brother",
+            "groom_second_brother",
+            "groom_brother_wife",
+            "groom_sister_husband",
+            "groom_grandmother",
+            "groom_grandfather",
+            "groom_uncle",
+            "groom_aunt",
+            "best_man",
+            "maid_of_honour",
+            "priest",
+            "flower_kids",
+            "friend_group_lead",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "reception": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "hall",
+          "label": "Reception hall, empty stage",
+          "shot_type": "venue",
+          "required_roles": [],
+          "optional_roles": [
+            "groom",
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "stage"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "entrance",
+          "label": "Couple entrance",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "stage",
+          "label": "Stage portrait",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "bride",
+          "label": "Bride on the reception day",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "groom",
+          "label": "Groom on the reception day",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "cake",
+          "label": "Cake cutting",
+          "shot_type": "cake_cutting",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "cake"
+          ]
+        },
+        {
+          "order": 7,
+          "chapter": "dance",
+          "label": "First dance",
+          "shot_type": "candid",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "family",
+          "label": "Family on stage",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 9,
+          "chapter": "friends",
+          "label": "Friends",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 10,
+          "chapter": "emcee",
+          "label": "Emcee",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 11,
+          "chapter": "sendoff",
+          "label": "Send-off",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "host",
+            "hostess",
+            "emcee",
+            "singer",
+            "cake_cut_participant",
+            "first_dance_pair",
+            "bride_father",
+            "bride_mother",
+            "groom_father",
+            "groom_mother",
+            "vip_guest",
+            "guest_line_lead",
+            "friend_group",
+            "colleague_guest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "engagement": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "decor",
+          "label": "Flowers and rings",
+          "shot_type": "ring_exchange",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "rings",
+            "flowers"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "welcome",
+          "label": "Family welcome",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "bride",
+          "label": "Bride-to-be",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "groom",
+          "label": "Groom-to-be",
+          "shot_type": "portrait",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "rings",
+          "label": "Ring exchange",
+          "shot_type": "ring_exchange",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "rings"
+          ]
+        },
+        {
+          "order": 6,
+          "chapter": "couple",
+          "label": "Engagement portrait",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "groom",
+            "bride"
+          ],
+          "optional_roles": [
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "blessing",
+          "label": "Elders' blessing",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "candids",
+          "label": "Candid walk",
+          "shot_type": "candid",
+          "required_roles": [
+            "groom"
+          ],
+          "optional_roles": [
+            "bride",
+            "bride_father",
+            "bride_mother",
+            "bride_sibling",
+            "groom_father",
+            "groom_mother",
+            "groom_sibling",
+            "ring_exchange_pair",
+            "priest",
+            "thamboolam_helper",
+            "vip_relative",
+            "friend_of_couple",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "baby_shower": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "decor",
+          "label": "Balloons, gifts and cake",
+          "shot_type": "cake_cutting",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "balloons",
+            "cake"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "welcome",
+          "label": "Mother arrives",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "couple",
+          "label": "Mother and partner",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "expectant_mother",
+            "partner"
+          ],
+          "optional_roles": [
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "games",
+          "label": "Shower games",
+          "shot_type": "candid",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "gifts",
+          "label": "Gifts",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "family",
+          "label": "Maternal family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "portrait",
+          "label": "Mother portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "candids",
+          "label": "Candid moments",
+          "shot_type": "candid",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "valaikappu": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "bangles",
+          "label": "Bangle tray",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "expectant_mother",
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "bangles"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "seating",
+          "label": "Mother seated for the ritual",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "tying",
+          "label": "Bangles being tied",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "bangles"
+          ]
+        },
+        {
+          "order": 4,
+          "chapter": "women",
+          "label": "Women of the family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "partner",
+          "label": "Partner joins",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "expectant_mother",
+            "partner"
+          ],
+          "optional_roles": [
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "blessing",
+          "label": "Elders' blessing",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "portrait",
+          "label": "Mother with bangles",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Close portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "mother_of_expectant",
+            "father_of_expectant",
+            "sister_of_expectant",
+            "brother_of_expectant",
+            "grandmother",
+            "aunt",
+            "mother_in_law",
+            "father_in_law",
+            "sister_in_law",
+            "brother_in_law",
+            "bangle_ritual_lead",
+            "hostess_of_shower",
+            "gift_table_lead",
+            "friend_of_mother",
+            "flower_child",
+            "sibling_of_unborn",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "birthday": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "decor",
+          "label": "Balloons and cake table",
+          "shot_type": "cake_cutting",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "balloons",
+            "cake"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "arrival",
+          "label": "Birthday person arrives",
+          "shot_type": "portrait",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "family",
+          "label": "Family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "cake",
+          "label": "Cake cutting",
+          "shot_type": "cake_cutting",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "cake"
+          ]
+        },
+        {
+          "order": 5,
+          "chapter": "friends",
+          "label": "Friends",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "portrait",
+          "label": "Portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "games",
+          "label": "Party candids",
+          "shot_type": "candid",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Closing portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "birthday_person"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "guardian",
+            "sibling",
+            "grandmother",
+            "grandfather",
+            "uncle",
+            "aunt",
+            "cousin",
+            "best_friend",
+            "classmate_lead",
+            "host",
+            "cake_helper",
+            "entertainer",
+            "spouse",
+            "child_of_birthday",
+            "colleague_friend",
+            "honoree",
+            "spouse_of_honoree",
+            "priest",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "corporate": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "stage",
+          "label": "Empty conference stage",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "ceo",
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "conference_room"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "arrival",
+          "label": "Guests arrive",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "keynote",
+          "label": "Keynote",
+          "shot_type": "portrait",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "leadership",
+          "label": "Leadership",
+          "shot_type": "portrait",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "award",
+          "label": "Award",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "ceo",
+            "cxo"
+          ],
+          "optional_roles": [
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "team",
+          "label": "Team photograph",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "panel",
+          "label": "Panel",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Closing remarks",
+          "shot_type": "portrait",
+          "required_roles": [
+            "ceo"
+          ],
+          "optional_roles": [
+            "cxo",
+            "board_member",
+            "guest_of_honour",
+            "keynote_speaker",
+            "emcee",
+            "panelist",
+            "award_recipient",
+            "award_presenter",
+            "department_head",
+            "team_lead",
+            "employee",
+            "client_vip",
+            "sponsor_rep",
+            "event_organizer",
+            "brand_ambassador",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "maternity": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "studio",
+          "label": "Studio set, gown and flowers",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "expectant_mother",
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "flowers"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "portrait",
+          "label": "Mother portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "couple",
+          "label": "Mother and partner",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "expectant_mother",
+            "partner"
+          ],
+          "optional_roles": [
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "detail",
+          "label": "Belly and hands",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "walk",
+          "label": "Outdoor walk",
+          "shot_type": "candid",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "family",
+          "label": "With family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "close",
+          "label": "Closing portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "expectant_mother"
+          ],
+          "optional_roles": [
+            "partner",
+            "toddler_sibling",
+            "grandmother",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "retirement": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "decor",
+          "label": "Plaque and flowers",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "retiree",
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "plaque",
+            "flowers"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "arrival",
+          "label": "Retiree arrives",
+          "shot_type": "portrait",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "speech",
+          "label": "Speech",
+          "shot_type": "portrait",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "honour",
+          "label": "Felicitation",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "spouse",
+          "label": "With spouse",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "retiree",
+            "spouse"
+          ],
+          "optional_roles": [
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "colleagues",
+          "label": "Colleagues",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "portrait",
+          "label": "Portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Send-off",
+          "shot_type": "portrait",
+          "required_roles": [
+            "retiree"
+          ],
+          "optional_roles": [
+            "spouse",
+            "child",
+            "grandchild",
+            "sibling",
+            "ceo",
+            "manager",
+            "team_lead",
+            "colleague",
+            "mentorship_pair",
+            "emcee",
+            "felicitation_speaker",
+            "award_presenter",
+            "guest_of_honour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "upanayanam": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "preparations",
+          "label": "Thread, lamp and flowers",
+          "shot_type": "kolam_vilakku",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "sacred_thread",
+            "vilakku",
+            "flowers"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "vatu",
+          "label": "The vatu",
+          "shot_type": "portrait",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "parents",
+          "label": "With mother and father",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "guru",
+          "label": "The priest and the boy",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "thread",
+          "label": "The thread ceremony",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "sacred_thread"
+          ]
+        },
+        {
+          "order": 6,
+          "chapter": "blessing",
+          "label": "Blessings",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "feast",
+          "label": "Relatives",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "portrait",
+          "label": "Closing portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "vatu"
+          ],
+          "optional_roles": [
+            "father",
+            "mother",
+            "paternal_grandfather",
+            "maternal_grandparent",
+            "sibling",
+            "uncle",
+            "guru",
+            "elder_blessing",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "housewarming": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "kolam",
+          "label": "Kolam and lamp at the door",
+          "shot_type": "kolam_vilakku",
+          "required_roles": [
+            "homeowner_a"
+          ],
+          "optional_roles": [
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "kolam",
+            "vilakku"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "entrance",
+          "label": "Homeowners at the entrance",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "homeowner_a",
+            "homeowner_b"
+          ],
+          "optional_roles": [
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "puja",
+          "label": "Grihapravesam",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "homeowner_a"
+          ],
+          "optional_roles": [
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "family",
+          "label": "Family in the new home",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "homeowner_a"
+          ],
+          "optional_roles": [
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "guests",
+          "label": "Guests",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "homeowner_a"
+          ],
+          "optional_roles": [
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "elder",
+          "label": "Elder",
+          "shot_type": "portrait",
+          "required_roles": [
+            "homeowner_a"
+          ],
+          "optional_roles": [
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "rooms",
+          "label": "The rooms",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "homeowner_a",
+            "homeowner_b",
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Closing at the door",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "homeowner_a",
+            "homeowner_b"
+          ],
+          "optional_roles": [
+            "parent",
+            "child",
+            "sibling",
+            "priest",
+            "elder_blessing",
+            "first_guest",
+            "neighbour",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "anniversary": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "decor",
+          "label": "Cake and flowers",
+          "shot_type": "cake_cutting",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "cake",
+            "flowers"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "couple",
+          "label": "The couple",
+          "shot_type": "couple_portrait",
+          "required_roles": [
+            "spouse_a",
+            "spouse_b"
+          ],
+          "optional_roles": [
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "portrait_a",
+          "label": "First spouse",
+          "shot_type": "portrait",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "portrait_b",
+          "label": "Second spouse",
+          "shot_type": "portrait",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 5,
+          "chapter": "family",
+          "label": "Family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "friends",
+          "label": "Friends",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "dance",
+          "label": "Dance",
+          "shot_type": "candid",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Closing portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "spouse_a"
+          ],
+          "optional_roles": [
+            "spouse_b",
+            "child",
+            "grandchild",
+            "parent_of_couple",
+            "sibling",
+            "close_friend",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    },
+    "annaprasanam": {
+      "chapters": [
+        {
+          "order": 1,
+          "chapter": "preparations",
+          "label": "The rice for the first feeding",
+          "shot_type": "details_props",
+          "required_roles": [],
+          "optional_roles": [
+            "infant",
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "rice_bowl"
+          ]
+        },
+        {
+          "order": 2,
+          "chapter": "baby",
+          "label": "The baby",
+          "shot_type": "portrait",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 3,
+          "chapter": "parents",
+          "label": "Baby with mother and father",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 4,
+          "chapter": "feeding",
+          "label": "First rice",
+          "shot_type": "ritual_shot",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": [
+            "rice_bowl"
+          ]
+        },
+        {
+          "order": 5,
+          "chapter": "grandparents",
+          "label": "Grandparents",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 6,
+          "chapter": "blessing",
+          "label": "Blessing",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 7,
+          "chapter": "family",
+          "label": "The family",
+          "shot_type": "group_photo",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        },
+        {
+          "order": 8,
+          "chapter": "close",
+          "label": "Closing portrait",
+          "shot_type": "portrait",
+          "required_roles": [
+            "infant"
+          ],
+          "optional_roles": [
+            "mother",
+            "father",
+            "maternal_grandparent",
+            "paternal_grandparent",
+            "sibling",
+            "aunt",
+            "uncle",
+            "priest",
+            "godparent",
+            "assistant",
+            "vip",
+            "friend",
+            "relative",
+            "unassigned"
+          ],
+          "subject_tags": []
+        }
+      ]
+    }
+  }
+}

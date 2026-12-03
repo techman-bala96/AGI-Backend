@@ -27,6 +27,7 @@ pypdf
 bcrypt>=4.0
 passlib[bcrypt]
 Pillow
+rawpy
 Wand
 xgboost
 segment-anything

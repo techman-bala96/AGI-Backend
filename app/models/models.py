@@ -17,7 +17,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True)
     hashed_password = Column(String)
-    role = Column(String, default="DESIGNER")  # OWNER, DESIGNER, CLIENT
+    role = Column(String, default="DESIGNER")  # ADMIN, OWNER, DESIGNER, CLIENT
     full_name = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -103,6 +103,8 @@ class Album(Base):
     style_family = Column(String, nullable=True)  # traditional | candid | both
     status = Column(String, default="CONFIGURING")  # CONFIGURING, CONFIGURING_TEMPLATE_SELECTED, READY_FOR_AUTO_FILL, AUTO_FILL_RUNNING, AUTO_FILLED, RENDER_RUNNING, READY, FAILED, QUEUED, PROCESSING
     template_id = Column(Integer, ForeignKey("templates.id"), nullable=True)
+    template_set_id = Column(Integer, ForeignKey("template_sets.id"), nullable=True)
+    style_family = Column(String, nullable=True)  # traditional | candid | traditional_candid
     background_config = Column(JSON, nullable=True)  # global + per-sheet overrides
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -114,6 +116,50 @@ class Album(Base):
     images = relationship("Image", back_populates="album")
     identity_registrations = relationship("IdentityRegistration", back_populates="album")
     render_jobs = relationship("RenderJob", back_populates="album")
+
+class TemplateSet(Base):
+    """One named collection of PSD spreads for a single event, look, orientation, and size."""
+
+    __tablename__ = "template_sets"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    event_slug = Column(String, index=True, nullable=False)
+    look = Column(String, index=True, nullable=False)
+    orientation = Column(String, index=True, nullable=False)
+    sheet_size = Column(String, index=True, nullable=False)
+    version = Column(Integer, default=1, nullable=False)
+    status = Column(String, default="draft", index=True)  # draft | published | archived
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    published_at = Column(DateTime(timezone=True), nullable=True)
+
+    files = relationship(
+        "TemplateSetFile",
+        back_populates="template_set",
+        cascade="all, delete-orphan",
+        order_by="TemplateSetFile.sort_order",
+    )
+
+
+class TemplateSetFile(Base):
+    __tablename__ = "template_set_files"
+    id = Column(Integer, primary_key=True, index=True)
+    set_id = Column(Integer, ForeignKey("template_sets.id", ondelete="CASCADE"), index=True, nullable=False)
+    filename = Column(String, nullable=False)
+    sort_order = Column(Integer, default=0)
+    status = Column(String, default="accepted")  # accepted | rejected
+    problems = Column(JSON, nullable=True)
+    psd_path = Column(Text, nullable=True)
+    thumbnail_path = Column(Text, nullable=True)
+    blueprint = Column(JSON, nullable=True)
+    canvas_width = Column(Integer, nullable=True)
+    canvas_height = Column(Integer, nullable=True)
+    dpi = Column(Integer, nullable=True)
+    slot_count = Column(Integer, default=0)
+
+    template_set = relationship("TemplateSet", back_populates="files")
+
 
 class Template(Base):
     __tablename__ = "templates"

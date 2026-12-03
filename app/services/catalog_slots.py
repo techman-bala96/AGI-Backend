@@ -28,12 +28,12 @@ def look_bucket(style: str | None) -> str:
     v = _blob(style)
     if not v:
         return "other"
+    if v in ("both", "combined") or ("traditional" in v and "candid" in v):
+        return "both"
     if any(k in v for k in ("traditional", "royal", "mandap", "heritage", "classic")):
         return "traditional"
     if any(k in v for k in ("candid", "lifestyle", "documentary")):
         return "candid"
-    if v in ("both", "combined") or "traditional" in v and "candid" in v:
-        return "both"
     return "other"
 
 
@@ -43,7 +43,13 @@ def style_matches_look(style: str | None, look: str | None) -> bool:
         return True
     family = look.strip().lower().replace("_", " ")
     bucket = look_bucket(style)
-    if family in ("both", "combined", "traditional + candid", "traditional+candid"):
+    if family in (
+        "both",
+        "combined",
+        "traditional + candid",
+        "traditional+candid",
+        "traditional candid",
+    ):
         return bucket in ("traditional", "candid", "both")
     if family == "traditional":
         return bucket in ("traditional", "both")
@@ -134,4 +140,7 @@ def compact_slot(slot: dict, canvas_w: float, canvas_h: float, index: int) -> di
         "chapter": ins.get("chapter"),
         "pose_type": ins.get("pose_type"),
         "required_objects": list(ins.get("required_objects") or []),
+        "requirement": ins.get("requirement") or brief.get("requirement"),
+        "shot_type": ins.get("shot_type") or brief.get("shot_type"),
+        "label": brief.get("label") or ins.get("label"),
     }

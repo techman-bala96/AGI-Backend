@@ -4,14 +4,31 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pathlib import Path
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
-from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments, role_packs, studio
+from .api.v1 import (
+    admin_template_sets,
+    albums,
+    auth,
+    event_types,
+    images,
+    registration,
+    role_packs,
+    slot_assignments,
+    edits,
+    film_bridge,
+    render,
+    slot_rules,
+    studio,
+    studio_uploads,
+    template_sets,
+    templates,
+)
 from .core.config import settings
 from .db.session import Base, engine, AsyncSessionLocal
 from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
@@ -134,6 +151,10 @@ async def handle_missing_table(request, exc: ProgrammingError):
 
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
 app.include_router(albums.router, prefix=f"{settings.API_V1_STR}/albums", tags=["albums"])
+app.include_router(edits.router, prefix=f"{settings.API_V1_STR}/albums", tags=["edits"])
+app.include_router(studio_uploads.router, prefix=settings.API_V1_STR, tags=["uploads"])
+app.include_router(film_bridge.router, prefix=settings.API_V1_STR, tags=["film"])
+app.include_router(render.router, prefix=f"{settings.API_V1_STR}/render", tags=["render"])
 app.include_router(event_types.router, prefix=f"{settings.API_V1_STR}/event-types", tags=["event-types"])
 app.include_router(templates.router, prefix=f"{settings.API_V1_STR}/templates", tags=["templates"])
 app.include_router(images.router, prefix=f"{settings.API_V1_STR}/images", tags=["images"])
@@ -141,6 +162,12 @@ app.include_router(registration.router, prefix=f"{settings.API_V1_STR}/registrat
 app.include_router(slot_rules.router, prefix=f"{settings.API_V1_STR}/slot-rules", tags=["slot-rules"])
 app.include_router(slot_assignments.router, prefix=f"{settings.API_V1_STR}/slot-assignments", tags=["slot-assignments"])
 app.include_router(role_packs.router, prefix=f"{settings.API_V1_STR}/role-packs", tags=["role-packs"])
+app.include_router(template_sets.router, prefix=f"{settings.API_V1_STR}/template-sets", tags=["template-sets"])
+app.include_router(
+    admin_template_sets.router,
+    prefix=f"{settings.API_V1_STR}/admin/template-sets",
+    tags=["admin-template-sets"],
+)
 app.include_router(studio.router, prefix=settings.API_V1_STR, tags=["studio"])
 _drive_dir = Path(__file__).resolve().parent / "static" / "drive"
 _drive_dir.mkdir(parents=True, exist_ok=True)

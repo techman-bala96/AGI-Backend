@@ -107,6 +107,10 @@ class EmotionScoring:
         return [], None
 
     def detect_smile(self, image_bgr):
+        if self._landmarker is None and self._legacy is None:
+            from .yunet_faces import detect_faces
+
+            return [face["smile"] for face in detect_faces(image_bgr)]
         face_landmarks_list, face_blendshapes_list = self._get_face_landmarks_list(image_bgr)
         if not face_landmarks_list:
             return []
@@ -147,6 +151,10 @@ class EmotionScoring:
         return smile_scores
 
     def detect_eye_open(self, image_bgr):
+        if self._landmarker is None and self._legacy is None:
+            from .yunet_faces import detect_faces
+
+            return [face["eye_open"] for face in detect_faces(image_bgr)]
         face_landmarks_list, _ = self._get_face_landmarks_list(image_bgr)
         if not face_landmarks_list:
             return []

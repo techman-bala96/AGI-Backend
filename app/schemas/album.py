@@ -41,6 +41,7 @@ class AlbumBase(BaseModel):
     bit_depth: int = 16  # 8 | 16 | 32
     sheet_count: int
     album_size: Optional[str] = None  # e.g. "8x10", "12x12" (inches)
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid
 
 class AlbumCreate(AlbumBase):
     pass
@@ -52,7 +53,8 @@ class AlbumUpdate(BaseModel):
     orientation: Optional[str] = None
     bit_depth: Optional[int] = None
     event_type_id: Optional[int] = None
-    style_family: Optional[str] = None  # traditional | candid | both
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid | both
+    template_set_id: Optional[int] = None
     background_config: Optional[Dict[str, Any]] = None
     status: Optional[str] = None
 
@@ -61,6 +63,7 @@ class AlbumResponse(AlbumBase):
     user_id: Optional[int] = None
     status: str
     template_id: Optional[int] = None
+    template_set_id: Optional[int] = None
     style_family: Optional[str] = None
     background_config: Optional[Dict] = None
     created_at: Optional[datetime] = None
@@ -106,7 +109,7 @@ class TemplateSheetResponse(BaseModel):
 
 # ----- Available templates (for selection) -----
 class CatalogSlotContent(BaseModel):
-    """Per-slot content read from the template catalog. Not a fixed layout."""
+    """Per-slot content and blank-layout window geometry from the template catalog."""
     slot_id: str
     x_pct: float = 0
     y_pct: float = 0
@@ -124,6 +127,24 @@ class CatalogSlotContent(BaseModel):
     chapter: Optional[str] = None
     pose_type: Optional[str] = None
     required_objects: List[str] = []
+    requirement: Optional[str] = None
+    shot_type: Optional[str] = None
+    label: Optional[str] = None
+
+
+# Older name used when passing blank-layout windows through available-templates.
+CatalogSlotResponse = CatalogSlotContent
+
+
+class LayoutTextResponse(BaseModel):
+    kind: str
+    x_pct: float
+    y_pct: float
+    w_pct: float
+    h_pct: float
+    text: str = ""
+    sub: str = ""
+    align: str = "center"
 
 
 class AvailableTemplateResponse(BaseModel):
@@ -134,7 +155,8 @@ class AvailableTemplateResponse(BaseModel):
     orientation: str
     version: str
     style_tags: Optional[List[str]] = None
-    style_family: Optional[str] = None  # traditional | candid | both | catalog style name
+    # Gambit catalog fields (Traditional/Candid funnel)
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid | both
     style_type: Optional[str] = None
     event_type: Optional[str] = None
     sheet_size: Optional[str] = None
@@ -144,7 +166,9 @@ class AvailableTemplateResponse(BaseModel):
     sheet_count: Optional[int] = None
     canvas_width: Optional[int] = None
     canvas_height: Optional[int] = None
+    # Blank layout: window geometry and title/folio placeholders. Sample photos are not part of the template.
     slots: List[CatalogSlotContent] = []
+    texts: Optional[List[LayoutTextResponse]] = None
 
 class SelectTemplateRequest(BaseModel):
     template_id: str
@@ -252,10 +276,10 @@ class ImageResponse(BaseModel):
     filename: Optional[str] = None
     status: str
     quality_score: float = 0.0
-    cull_status: Optional[str] = None
-    technical_metadata: Optional[Dict] = None
     width: Optional[int] = None
     height: Optional[int] = None
+    cull_status: Optional[str] = None
+    technical_metadata: Optional[dict] = None
     class Config:
         from_attributes = True
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.models import DetectedObject, Face, Image
@@ -30,7 +31,10 @@ class SqlAlchemyImageRepository:
         self._session = session
 
     async def get_by_id(self, image_id: int) -> Image | None:
-        return await self._session.get(Image, image_id)
+        result = await self._session.execute(
+            select(Image).options(defer(Image.scene_embedding)).where(Image.id == image_id)
+        )
+        return result.scalar_one_or_none()
 
     async def get_by_album_and_id(self, album_id: int, image_id: int) -> Image | None:
         result = await self._session.execute(
@@ -39,7 +43,9 @@ class SqlAlchemyImageRepository:
         return result.scalar_one_or_none()
 
     async def list_by_album(self, album_id: int) -> list[Image]:
-        result = await self._session.execute(select(Image).where(Image.album_id == album_id))
+        result = await self._session.execute(
+            select(Image).options(defer(Image.scene_embedding)).where(Image.album_id == album_id)
+        )
         return list(result.scalars().all())
 
     async def add(self, image: Image) -> None:

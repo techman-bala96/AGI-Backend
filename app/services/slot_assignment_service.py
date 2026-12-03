@@ -44,7 +44,9 @@ class SlotAssignmentService:
                 preview_url = None
                 if sl.image_id:
                     img = await self._images.get_by_id(sl.image_id)
-                    if img:
+                    if img and storage_service.local_path(img.storage_path or ""):
+                        preview_url = f"/api/v1/images/local/{img.id}"
+                    elif img:
                         key = img.preview_url or img.storage_path
                         preview_url = storage_service.playback_url(key)
                 slot_list.append(self._slot_response(sl, preview_url))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from typing import Any
 
@@ -30,6 +31,7 @@ from ..schemas.album import (
     SelectTemplateRequest,
 )
 from ..services.atu_templates import get_template as atu_get_template
+from ..services.album_plan import library_cell, library_index, spread_order
 from ..services.export import export_service
 from ..services.catalog_slots import frame_from_atu_slot, norm_orientation, sheet_groups
 from ..services.identity_samples import finalize_identity_from_sample_keys
@@ -88,10 +90,26 @@ class AlbumWorkflowService:
         self._export_repo = export_repo
         self._session = session
 
+
+    def _sheet_defs_from_template(self, detail: dict) -> list[tuple[int, list[dict]]]:
+        canvas_w = float(detail.get("canvas_width") or 1) or 1
+        canvas_h = float(detail.get("canvas_height") or 1) or 1
+        sheet_defs: list[tuple[int, list[dict]]] = []
+        for sheet_index, raw_slots, _meta in sheet_groups(detail):
+            frames = [
+                frame_from_atu_slot(slot, canvas_w, canvas_h, idx)
+                for idx, slot in enumerate(raw_slots)
+                if isinstance(slot, dict)
+            ]
+            sheet_defs.append((sheet_index, frames))
+        return sheet_defs
+
     async def select_atu_template(self, album_id: int, payload: SelectTemplateRequest) -> dict[str, Any]:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
+        if payload.template_id.startswith("set:"):
+            return await self._select_admin_set(album, payload.template_id.split("set:", 1)[1].strip())
         if payload.template_id.startswith("drive:"):
             from .drive_catalog import drive_detail
 
@@ -108,19 +126,49 @@ class AlbumWorkflowService:
             except Exception as exc:
                 raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
         else:
-            raise HTTPException(status_code=400, detail="Unknown template id")
+            raise HTTPException(status_code=400, detail="Template id must be atu:<id>, set:<id>, or drive:<id>")
 
-        canvas_w = float(atu_template.get("canvas_width") or 1) or 1
-        canvas_h = float(atu_template.get("canvas_height") or 1) or 1
-        groups = sheet_groups(atu_template)
+        library = library_cell(atu_template) if not str(atu_template_id).startswith("drive:") else None
         sheet_defs: list[tuple[int, list[dict]]] = []
-        for sheet_index, raw_slots, _meta in groups:
-            frames = [
-                frame_from_atu_slot(slot, canvas_w, canvas_h, idx)
-                for idx, slot in enumerate(raw_slots)
-                if isinstance(slot, dict)
-            ]
-            sheet_defs.append((sheet_index, frames))
+        sheets_meta: list[dict] = []
+        if library:
+            from ..services.atu_templates import list_templates as atu_list_templates
+
+            try:
+                cell_templates = await asyncio.to_thread(
+                    atu_list_templates,
+                    event_type=atu_template.get("event_type"),
+                    orientation=album.orientation,
+                    sheet_size=library["size"],
+                    style_family=atu_template.get("style_family"),
+                )
+                by_index = {}
+                for item in cell_templates:
+                    m = re.search(r"spread (\d+)", str(item.get("style_type") or ""))
+                    if m:
+                        by_index[int(m.group(1))] = item["id"]
+                order = spread_order(library_index(atu_template), list(by_index), len(by_index))
+                details = []
+                for ix in order:
+                    ident = by_index.get(ix)
+                    detail = atu_template if str(ident) == str(atu_template_id) else await asyncio.to_thread(
+                        atu_get_template, ident
+                    )
+                    details.append((ix, detail))
+                running = 0
+                for ix, detail in details:
+                    for _si, frames in self._sheet_defs_from_template(detail):
+                        sheet_defs.append((running, frames))
+                        sheets_meta.append({"sheet_index": running, "engine_index": ix, "frames": frames})
+                        running += 1
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Failed to build the spread plan: {exc}") from exc
+        else:
+            sheet_defs = self._sheet_defs_from_template(atu_template)
+            sheets_meta = [{"sheet_index": idx, "frames": frames} for idx, frames in sheet_defs]
+
         if not sheet_defs:
             raise HTTPException(status_code=400, detail="Template has no sheets or slots")
 
@@ -143,9 +191,8 @@ class AlbumWorkflowService:
                 "atu_template_id": atu_template_id,
                 "style_tags": [atu_template.get("style_type")] if atu_template.get("style_type") else [],
                 "sheet_count": len(sheet_defs),
-                "sheets": [
-                    {"sheet_index": idx, "frames": frames} for idx, frames in sheet_defs
-                ],
+                "sheets": sheets_meta,
+                **({"library": library} if library else {}),
             },
             version="psd-blueprint-v1",
             is_public=True,
@@ -154,10 +201,12 @@ class AlbumWorkflowService:
         await self._templates.add_template(template)
         await self._templates.flush()
         for order, (sheet_index, frames) in enumerate(sheet_defs):
+            meta = sheets_meta[order] if order < len(sheets_meta) else {}
             layout = {
                 "frames": frames,
                 "sheet_index": sheet_index,
                 "preview_url": atu_template.get("preview_url"),
+                **({"engine_index": meta["engine_index"]} if "engine_index" in meta else {}),
             }
             await self._templates.add_template_sheet(
                 TemplateSheet(template_id=template.id, sheet_index=sheet_index, layout_json=layout)
@@ -204,6 +253,105 @@ class AlbumWorkflowService:
             "template_id": template.id,
             "sheet_count": len(sheet_defs),
             "slot_count": sum(len(frames) for _, frames in sheet_defs),
+        }
+
+    async def _select_admin_set(self, album, raw_set_id: str) -> dict[str, Any]:
+        from ..models.models import TemplateSet
+
+        try:
+            set_id = int(raw_set_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid template set id") from exc
+        result = await self._session.execute(select(TemplateSet).where(TemplateSet.id == set_id))
+        row = result.scalar_one_or_none()
+        if row is None or row.status != "published":
+            raise HTTPException(status_code=404, detail="Published template set not found")
+        await self._session.refresh(row, attribute_names=["files"])
+        accepted = [item for item in (row.files or []) if item.status == "accepted" and item.blueprint]
+        if not accepted:
+            raise HTTPException(status_code=409, detail="Template set has no accepted PSD")
+        from .template_set_service import frames_from_blueprint
+
+        await self._replace_album_sheets(album.id)
+        sheets_payload = []
+        for index, item in enumerate(sorted(accepted, key=lambda file: file.sort_order or 0)):
+            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(item.blueprint or {})})
+        template = Template(
+            event_type_id=album.event_type_id,
+            orientation=album.orientation,
+            sheet_size=row.sheet_size,
+            min_sheets=1,
+            max_sheets=len(sheets_payload),
+            preview_image_url=None,
+            template_json={
+                "source": "admin_template_set",
+                "template_set_id": row.id,
+                "style_tags": [row.name],
+                "sheets": sheets_payload,
+            },
+            version=str(row.version),
+            is_public=True,
+            owner_id=album.user_id,
+        )
+        await self._templates.add_template(template)
+        await self._templates.flush()
+        for sheet_def in sheets_payload:
+            await self._templates.add_template_sheet(
+                TemplateSheet(
+                    template_id=template.id,
+                    sheet_index=sheet_def["sheet_index"],
+                    layout_json={"frames": sheet_def["frames"]},
+                )
+            )
+        album.template_id = template.id
+        album.template_set_id = row.id
+        album.style_family = row.look
+        album.album_size = row.sheet_size
+        album.status = "CONFIGURING_TEMPLATE_SELECTED"
+        template_sheets = await self._templates.list_sheets_ordered(template.id)
+        for i in range(album.sheet_count):
+            ts = template_sheets[i % len(template_sheets)]
+            sheet = Sheet(album_id=album.id, order=i, layout_json=ts.layout_json)
+            await self._sheets_slots.add_sheet(sheet)
+            await self._sheets_slots.flush()
+            fr = (ts.layout_json or {}).get("frames", []) if isinstance(ts.layout_json, dict) else []
+            for j, frame in enumerate(fr):
+                instructions = frame.get("instructions") or {}
+                slot = Slot(
+                    sheet_id=sheet.id,
+                    slot_id_in_layout=frame.get("slot_id", f"slot_{j}"),
+                    x_pct=float(frame.get("x_pct", 0)),
+                    y_pct=float(frame.get("y_pct", 0)),
+                    width_pct=float(frame.get("w_pct", frame.get("width_pct", 100))),
+                    height_pct=float(frame.get("h_pct", frame.get("height_pct", 100))),
+                    z_index=int(frame.get("z_index", j)),
+                    instructions=instructions,
+                )
+                await self._sheets_slots.add_slot(slot)
+                await self._sheets_slots.flush()
+                fields = rule_fields_from_instructions(instructions)
+                self._session.add(
+                    SlotRule(
+                        slot_id=slot.id,
+                        must_include_roles=fields["must_include_roles"] or None,
+                        must_exclude_roles=fields["must_exclude_roles"] or None,
+                        min_faces=fields["min_faces"],
+                        max_faces=fields["max_faces"],
+                        pose_type=fields["pose_type"],
+                        required_objects=fields["required_objects"] or None,
+                        scene_type=instructions.get("scene_type"),
+                        chapter=instructions.get("chapter"),
+                        priority=j,
+                        min_quality_score=0.12,
+                    )
+                )
+        await self._albums.commit()
+        return {
+            "message": "Template set selected",
+            "album_id": album.id,
+            "template_id": template.id,
+            "template_set_id": row.id,
+            "source": "admin",
         }
 
     async def _replace_album_sheets(self, album_id: int) -> None:
@@ -570,6 +718,31 @@ class AlbumWorkflowService:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
+        if album.template_id is None and album.style_family and album.album_size and album.event_type_id:
+            event = album.event_type
+            if event is None:
+                from ..models.models import EventType
+
+                found = await self._session.execute(select(EventType).where(EventType.id == album.event_type_id))
+                event = found.scalar_one_or_none()
+            if event is not None:
+                from ..models.models import TemplateSet
+
+                newest = await self._session.execute(
+                    select(TemplateSet)
+                    .where(
+                        TemplateSet.event_slug == (event.slug or "").lower(),
+                        TemplateSet.look == album.style_family,
+                        TemplateSet.orientation == (album.orientation or "").lower(),
+                        TemplateSet.sheet_size == album.album_size,
+                        TemplateSet.status == "published",
+                    )
+                    .order_by(TemplateSet.published_at.desc(), TemplateSet.id.desc())
+                )
+                chosen = newest.scalars().first()
+                if chosen is not None:
+                    await self._select_admin_set(album, str(chosen.id))
+                    album = await self._albums.get_by_id(album_id)
         album.status = "AUTO_FILL_RUNNING"
         await self._albums.commit()
         if _broker_up():
@@ -578,10 +751,30 @@ class AlbumWorkflowService:
                 return "Auto-fill queued"
             except Exception:
                 pass
-        note = await self._fill_slots_in_order(album_id)
-        album.status = "AUTO_FILLED"
-        await self._albums.commit()
-        return note
+        try:
+            note = await self._fill_slots_in_order(album_id)
+            current = await self._albums.get_by_id(album_id)
+            if current:
+                current.status = "AUTO_FILLED"
+                await self._albums.commit()
+            return note
+        except HTTPException:
+            raise
+        except Exception:
+            failed = await self._albums.get_by_id(album_id)
+            if failed:
+                failed.status = "FAILED"
+                config = dict(failed.background_config or {})
+                config["quality_gate"] = {
+                    "passed": False,
+                    "problems": ["Auto-fill could not place every photo. The spreads stay editable."],
+                }
+                failed.background_config = config
+                await self._albums.commit()
+            raise HTTPException(
+                status_code=500,
+                detail="Auto-fill could not place every photo. The spreads stay editable.",
+            )
 
     async def _fill_slots_in_order(self, album_id: int) -> str:
         """Assign each usable photo to at most one hole. Exact people match, else a flagged partial."""

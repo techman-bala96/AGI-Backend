@@ -58,6 +58,24 @@ def test_build_slot_instructions_maps_contract_fields():
     assert ins["brief"]["scene_type"] == "entrance"
 
 
+def test_requirement_and_shot_round_trip():
+    ins = build_slot_instructions(
+        instruction_text="Required ritual moment. Thaali close-up.",
+        slot_brief={
+            "scene_type": "thaali",
+            "must_include_roles": ["groom", "bride"],
+            "min_faces": 2,
+            "max_faces": 2,
+            "requirement": "required",
+            "shot_type": "ritual",
+        },
+        slot_name="slot-muhurtham-thaali-a",
+    )
+    assert ins["requirement"] == "required"
+    assert ins["shot_type"] == "ritual"
+    assert ins["brief"]["must_include_roles"] == ["groom", "bride"]
+
+
 def test_infer_from_instruction_text_only():
     brief = infer_brief_from_text(
         "Close-up of thaali tying with bride and groom, 2 faces",

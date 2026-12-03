@@ -68,8 +68,7 @@ async def _preprocess_image_async(image_id: int):
         if not db_image:
             return f"Image {image_id} not found"
 
-        response = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=db_image.storage_path)
-        image_data = response["Body"].read()
+        image_data = storage_service.read_bytes(db_image.storage_path)
         nparr = np.frombuffer(image_data, np.uint8)
         image_bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
@@ -171,13 +170,172 @@ async def _auto_fill_async(album_id: int):
     from .services.matching import slot_matching_service
     async with AsyncSessionLocal() as db:
         match_repo = SqlAlchemySlotMatchingRepository(db)
-        await slot_matching_service.match_slots(album_id, match_repo)
+        if not await _fill_from_library(db, album_id):
+            await slot_matching_service.match_slots(album_id, match_repo)
         albums = SqlAlchemyAlbumRepository(db)
         album = await albums.get_by_id(album_id)
         if album:
-            album.status = "AUTO_FILLED"
+            if album.template_set_id:
+                problems = await _admin_fill_problems(db, album_id)
+                config = dict(album.background_config or {})
+                config["quality_gate"] = {"passed": not problems, "problems": problems}
+                album.background_config = config
+                album.status = "AUTO_FILLED" if not problems else "FAILED"
+            else:
+                album.status = "AUTO_FILLED"
             await albums.commit()
         return f"Auto-filled album {album_id}"
+
+
+def _face_xywh(box):
+    b = _as_box(box)
+    return [b["x"], b["y"], b["w"], b["h"]] if b else None
+
+
+async def _fill_from_library(db, album_id: int) -> bool:
+    """Albums built from the spread library are filled by the library engine, using the uploaded photos
+    as its pool. Returns False when the album does not use a library plan."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from .models.models import Album, Image, Sheet, Slot, Template
+    from .services.album_plan import run_engine_fill
+
+    album = (await db.execute(select(Album).where(Album.id == album_id))).scalar_one_or_none()
+    if album is None or not album.template_id:
+        return False
+    template = (await db.execute(select(Template).where(Template.id == album.template_id))).scalar_one_or_none()
+    library = (template.template_json or {}).get("library") if template else None
+    if not library:
+        return False
+    sheets = (await db.execute(
+        select(Sheet).where(Sheet.album_id == album_id).order_by(Sheet.order)
+        .options(selectinload(Sheet.slots))
+    )).scalars().all()
+    order = [int((sh.layout_json or {}).get("engine_index") or 0) for sh in sheets]
+    if not sheets or not all(order):
+        return False
+    images = (await db.execute(
+        select(Image).where(Image.album_id == album_id).options(selectinload(Image.faces))
+    )).scalars().all()
+    files = []
+    for img in images:
+        if not img.filename or (img.cull_status or "") == "culled":
+            continue
+        meta = img.technical_metadata or {}
+        files.append({
+            "id": img.id, "filename": img.filename,
+            "width": img.width or meta.get("width") or 1, "height": img.height or meta.get("height") or 1,
+            "faces": [b for b in (_face_xywh(f.bounding_box) for f in (img.faces or [])) if b],
+        })
+    result = await asyncio.to_thread(run_engine_fill, library, order, files)
+    pages = {p["index"]: p for p in result["pages"]}
+    width, height = float(result["width"]), float(result["height"])
+    for sheet in sheets:
+        page = pages.get(int((sheet.layout_json or {}).get("engine_index") or 0))
+        slots = sorted(sheet.slots, key=lambda sl: sl.id)
+        if page is not None and page["slots"] and not slots:
+            # The spread has windows in the library plan but none in the stored layout: show them as
+            # empty windows for manual review rather than a blank page.
+            for k, placed in enumerate(page["slots"]):
+                x, y, w, h = placed["rect"]
+                brief = {"scene_type": placed.get("shot_type"), "chapter": placed.get("chapter"),
+                         "must_include_roles": placed.get("roles") or [], "requirement": placed.get("requirement"),
+                         "shot_type": placed.get("shot_type")}
+                slot = Slot(sheet_id=sheet.id, slot_id_in_layout=placed["slot_name"], x_pct=100 * x / width,
+                            y_pct=100 * y / height, width_pct=100 * w / width, height_pct=100 * h / height,
+                            z_index=k, instructions={"brief": brief, "slot_brief": brief, "scene_type": brief["scene_type"],
+                                                     "chapter": brief["chapter"], "text": "Manual review: " + str(page["review"] or "")},
+                            status="FLAGGED")
+                db.add(slot)
+            continue
+        if page is None or len(page["slots"]) != len(slots):
+            continue
+        for slot, placed in zip(slots, page["slots"]):
+            if page["review"] is None and placed.get("upload_id"):
+                x, y, w, h = placed["crop"]
+                iw, ih = float(placed["width"]), float(placed["height"])
+                slot.image_id = placed["upload_id"]
+                slot.score = 1.0
+                slot.status = "AUTO_FILLED"
+                slot.crop_data = {
+                    "crop_region": [x / iw, y / ih, w / iw, h / ih],
+                    "scale": 1.0, "offset_x": 0.0, "offset_y": 0.0, "rotation": 0.0,
+                }
+            else:
+                slot.image_id = None
+                slot.status = "FLAGGED"
+                slot.crop_data = None
+    await db.flush()
+    return True
+
+
+async def _admin_fill_problems(db, album_id: int) -> list[str]:
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from .models.models import Album, Image, Sheet, Slot
+    from .services.admin_quality_gate import filled_problems
+
+    result = await db.execute(
+        select(Album)
+        .where(Album.id == album_id)
+        .options(
+            selectinload(Album.sheets)
+            .selectinload(Sheet.slots)
+            .selectinload(Slot.image)
+            .selectinload(Image.faces),
+            selectinload(Album.sheets)
+            .selectinload(Sheet.slots)
+            .selectinload(Slot.image)
+            .selectinload(Image.objects),
+        )
+    )
+    album = result.scalar_one_or_none()
+    if album is None:
+        return ["album not found"]
+    assignments = []
+    for sheet in album.sheets or []:
+        for slot in sheet.slots or []:
+            instructions = slot.instructions or {}
+            brief = instructions.get("slot_brief") or {}
+            image = slot.image
+            faces = []
+            labels = []
+            object_box = None
+            if image is not None:
+                for face in image.faces or []:
+                    box = _as_box(face.bounding_box)
+                    if box:
+                        faces.append(box)
+                for obj in image.objects or []:
+                    if obj.label:
+                        labels.append(str(obj.label))
+                    if object_box is None:
+                        object_box = _as_box(obj.bounding_box)
+            required = list(brief.get("required_objects") or instructions.get("required_objects") or [])
+            shot = brief.get("shot_type") or instructions.get("shot_type")
+            assignments.append(
+                {
+                    "slot_id": slot.slot_id_in_layout,
+                    "image_id": slot.image_id,
+                    "requirement": brief.get("requirement") or instructions.get("requirement"),
+                    "required_objects": required,
+                    "detected_labels": labels,
+                    "face_boxes": faces,
+                    "crop": _as_box(slot.crop_data),
+                    "whole_object": shot == "detail",
+                    "object_box": object_box,
+                }
+            )
+    return filled_problems(assignments)
+
+
+def _as_box(value) -> dict | None:
+    if isinstance(value, dict) and {"x", "y", "w", "h"} <= set(value):
+        return {"x": value["x"], "y": value["y"], "w": value["w"], "h": value["h"]}
+    if isinstance(value, (list, tuple)) and len(value) >= 4:
+        return {"x": value[0], "y": value[1], "w": value[2], "h": value[3]}
+    return None
 
 
 async def _set_album_status(album_id: int, status: str):

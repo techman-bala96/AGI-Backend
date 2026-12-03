@@ -5,9 +5,14 @@ Uses Slot x_pct, width_pct, etc.; album.background_config, album.album_size (inc
 try:
     from wand.image import Image as WandImage
     from wand.color import Color
-except ImportError:  # ImageMagick is optional; the studio PDF path does not need it
+except ImportError:  # ImageMagick is optional for the API process; print PDF still has a PIL path.
     WandImage = None  # type: ignore
     Color = None  # type: ignore
+
+
+def _require_wand() -> None:
+    if WandImage is None or Color is None:
+        raise RuntimeError("ImageMagick is not installed, so the 300 dpi Wand export cannot run.")
 from ..repositories.export_repository import ExportRepository, SqlAlchemyExportRepository
 from .storage import storage_service
 from .color_icc import apply_icc_to_tiff_blob
@@ -151,7 +156,15 @@ class ExportService:
             scale = 1.0
         resize_w = max(1, int(slot_w_px * scale))
         resize_h = max(1, int(slot_h_px * scale))
-        img.resize(resize_w, resize_h)
+        if cd.get("fit") == "contain" and img.width and img.height:
+            # Whole photograph on the page paper: never stretched, never a person cut.
+            fit = min(resize_w / img.width, resize_h / img.height)
+            inner_w, inner_h = max(1, int(img.width * fit)), max(1, int(img.height * fit))
+            img.resize(inner_w, inner_h)
+            slot_x += (resize_w - inner_w) // 2
+            slot_y += (resize_h - inner_h) // 2
+        else:
+            img.resize(resize_w, resize_h)
         if slot.rotation:
             try:
                 img.rotate(float(slot.rotation))
@@ -163,6 +176,7 @@ class ExportService:
 
     @staticmethod
     async def render_album_pdf(album_id: int, repo: ExportRepository):
+        _require_wand()
         album = await repo.get_album(album_id)
         if not album:
             raise ValueError("Album not found")
@@ -184,10 +198,7 @@ class ExportService:
                     if not db_img:
                         continue
                     try:
-                        response = storage_service.s3.get_object(
-                            Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                        )
-                        img_data = response["Body"].read()
+                        img_data = storage_service.read_bytes(db_img.storage_path)
                     except Exception:
                         continue
                     try:
@@ -219,6 +230,7 @@ class ExportService:
         """
         Synchronous render for Celery: load album/sheets/slots from DB, render to TIFF + PDF, upload to S3, update RenderJob.
         """
+        _require_wand()
         from ..db.session import AsyncSessionLocal
         import asyncio
         from datetime import datetime
@@ -254,10 +266,7 @@ class ExportService:
                             if not db_img:
                                 continue
                             try:
-                                response = storage_service.s3.get_object(
-                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                                )
-                                img_data = response["Body"].read()
+                                img_data = storage_service.read_bytes(db_img.storage_path)
                                 with WandImage(blob=img_data) as img:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
@@ -285,10 +294,7 @@ class ExportService:
                             if not db_img:
                                 continue
                             try:
-                                resp = storage_service.s3.get_object(
-                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                                )
-                                with WandImage(blob=resp["Body"].read()) as img:
+                                with WandImage(blob=storage_service.read_bytes(db_img.storage_path)) as img:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
                                 continue

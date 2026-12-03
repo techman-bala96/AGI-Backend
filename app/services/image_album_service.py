@@ -108,6 +108,9 @@ class ImageAlbumService:
             img.technical_metadata = meta
 
     def _attach_preview(self, img: Image) -> None:
+        if img.storage_path and storage_service.local_path(img.storage_path):
+            img.preview_url = f"/api/v1/images/local/{img.id}"
+            return
         key = img.preview_url or img.storage_path
         if key:
             img.preview_url = storage_service.playback_url(key)
@@ -153,9 +156,12 @@ class ImageAlbumService:
                 filename=file.filename,
                 status="UPLOADED",
             )
+            self._score_image(db_image)
             await self._images.add(db_image)
             await self._images.flush()
             uploaded.append(db_image)
             _queue("preprocess_image", [db_image.id])
+            self._attach_preview(db_image)
+        await self._regroup(album_id)
         await self._images.commit()
         return len(uploaded), album_id

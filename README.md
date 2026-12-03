@@ -41,4 +41,19 @@
 
 Then start the API: `uvicorn app.main:app --reload`
 
+### Admin template sets
+
+Template sets are uploaded by an `ADMIN` user. Registration cannot create that role. The PSD reader is the template service (`ATU_BACKEND_PATH`, defaulting to a sibling `ATU-Backend` checkout).
+
+```bash
+export ATU_BACKEND_PATH=/path/to/ATU-Backend
+export ADMIN_EMAIL=admin@example.com
+export ADMIN_PASSWORD=admin-change-me
+alembic upgrade head
+python -m scripts.seed_template_sets --event wedding --look traditional --orientation landscape --size 15x28
+uvicorn app.main:app --reload
+```
+
+Sign in as that admin (`POST /api/v1/auth/login`) and send the bearer token on `/api/v1/admin/template-sets`. Album generation uses a published set for the album's event, look, orientation, and size, and uses the built-in library only when no admin set is published.
+
 **Note:** If your PostgreSQL does not have the [pgvector](https://github.com/pgvector/pgvector) extension, the migration still runs and uses `REAL[]` for embedding columns. For full AI/embedding features (face similarity, scene search), install pgvector on your Postgres server and run the migration again on a fresh DB, or add a migration to add the extension and alter columns to `vector`.
