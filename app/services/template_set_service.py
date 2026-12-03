@@ -52,6 +52,7 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
                     "chapter": brief.get("chapter"),
                     "shot_type": brief.get("shot_type"),
                     "mask_type": slot.get("mask_type"),
+                    "treatment": brief.get("treatment") or [],
                     "source": "admin_template_set",
                 },
             }

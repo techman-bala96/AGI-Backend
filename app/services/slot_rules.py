@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from .role_pack_seed import packs_with_shared
-from .template_set_catalog import canvas_pixels
+from .treatment import known_tokens, parse_treatment, treatment_problems
 
 SUBJECT_TAGS: tuple[str, ...] = (
     "vilakku",
@@ -56,6 +56,7 @@ _OVERRIDE_KEYS = (
     "min_faces",
     "max_faces",
     "crosses_fold",
+    "treatment",
 )
 
 
@@ -80,6 +81,7 @@ def vocabulary(event: str, extra_tags: list[str] | None = None) -> dict[str, Any
         "compound_ops": list(COMPOUND_OPS),
         "shot_types": list(SHOT_TYPES),
         "pose_types": list(POSE_TYPES),
+        "treatments": known_tokens(),
     }
 
 
@@ -122,6 +124,7 @@ def _auto_values(slot: dict, canvas: dict) -> dict[str, Any]:
         "min_faces": brief.get("min_faces"),
         "max_faces": brief.get("max_faces"),
         "crosses_fold": bool(claimed_fold or (width and height and _crosses(bbox, width, height) and claimed_fold)),
+        "treatment": parse_treatment(brief.get("treatment")),
         "geometry_crosses_fold": bool(width and height and _crosses(bbox, width, height)),
     }
 
@@ -177,7 +180,13 @@ def file_slot_views(blueprint: dict) -> list[dict]:
     return [slot_view(slot, canvas, overrides.get(slot.get("slot_name") or "", {})) for slot in blueprint.get("slots") or []]
 
 
-def sentences_for(filename: str, views: list[dict], event: str, extra_tags: list[str]) -> list[str]:
+def sentences_for(
+    filename: str,
+    views: list[dict],
+    event: str,
+    extra_tags: list[str],
+    extra_treatments: list[str] | None = None,
+) -> list[str]:
     known_roles = {role["key"] for role in roles_for_event(event)}
     known_tags = set(SUBJECT_TAGS) | set(extra_tags)
     problems = []
@@ -208,6 +217,8 @@ def sentences_for(filename: str, views: list[dict], event: str, extra_tags: list
             problems.append(f"{where} is a detail shot but has no subject tag, so a whole object cannot be checked.")
         if rules.get("crosses_fold") and not view["auto"].get("geometry_crosses_fold"):
             problems.append(f"{where} is marked as crossing the fold, but the frame stays on one side of the page.")
+        for sentence in treatment_problems(list(rules.get("treatment") or []), extra_treatments):
+            problems.append(f"{where}: {sentence}")
     return problems
 
 
@@ -217,7 +228,9 @@ def clean_override(raw: dict) -> dict:
         if key not in raw or raw[key] is None:
             continue
         value = raw[key]
-        if key in {"roles", "exclude", "subject_tags"}:
+        if key == "treatment":
+            out[key] = parse_treatment(value)
+        elif key in {"roles", "exclude", "subject_tags"}:
             if isinstance(value, str):
                 value = [part.strip() for part in re.split(r"[,+|]", value) if part.strip()]
             out[key] = [str(item).strip().lower().replace(" ", "_").replace("-", "_") for item in value]
@@ -265,6 +278,7 @@ def effective_brief(slot: dict, blueprint: dict) -> dict:
             "max_faces": rules.get("max_faces"),
             "compound_op": rules.get("compound_op"),
             "crosses_fold": rules.get("crosses_fold"),
+            "treatment": rules.get("treatment") or [],
         }
     )
     return brief
