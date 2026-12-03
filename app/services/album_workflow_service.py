@@ -578,6 +578,8 @@ class AlbumWorkflowService:
                     max_count=max_c,
                     aspect=aspect,
                     optional=bool(ins.get("optional")),
+                    shot_type=str(ins.get("scene_type") or ""),
+                    mask=ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
                     order=order,
                 )
             )
@@ -617,9 +619,15 @@ class AlbumWorkflowService:
                 img = next(i for i in images if str(i.id) == place.photo_id)
                 meta = img.technical_metadata or {}
                 boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
-                box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
                 need = next(n for n in needs if n.id == place.slot_id)
-                crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
+                points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
+                if points and boxes:
+                    from .fill_assign import mask_safe_crop
+
+                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points)
+                else:
+                    box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
+                    crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
                 if crop:
                     x, y, w, h = crop
                     slot.crop_data = {

@@ -85,6 +85,8 @@ def frame_from_atu_slot(slot: dict, canvas_w: float, canvas_h: float, index: int
     if brief:
         instructions["sheet_index"] = brief.get("sheet_index")
         instructions["sheet_kind"] = brief.get("sheet_kind")
+    if isinstance(slot.get("mask"), dict):
+        instructions["mask"] = slot["mask"]
     return {
         "slot_id": name,
         "x_pct": x,

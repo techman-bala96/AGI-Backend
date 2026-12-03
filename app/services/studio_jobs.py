@@ -146,8 +146,31 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                             from io import BytesIO
                             photo = PILImage.open(BytesIO(raw))
                             photo = _apply_edit(photo, {**(img_row.edit_params or {}), **(slot.edit_params or {}), "crop": slot.crop_data or (img_row.edit_params or {}).get("crop"), "rotation": slot.rotation or 0})
-                            photo = photo.resize((w, h))
-                            page.paste(photo, (x, y))
+                            photo = photo.convert("RGBA").resize((w, h))
+                            instructions = slot.instructions if isinstance(slot.instructions, dict) else {}
+                            mask = instructions.get("mask") if isinstance(instructions.get("mask"), dict) else {}
+                            points = mask.get("points") if isinstance(mask.get("points"), list) else None
+                            if points and len(points) >= 3:
+                                alpha = PILImage.new("L", (w, h), 0)
+                                ImageDraw.Draw(alpha).polygon([(float(p[0]) * w, float(p[1]) * h) for p in points], fill=255)
+                                photo.putalpha(alpha)
+                                page.paste(photo, (x, y), photo)
+                            else:
+                                page.paste(photo.convert("RGB"), (x, y))
+                            from io import BytesIO
+                            from .spread_qa import audit_placed_slot
+
+                            slot_jpeg = BytesIO()
+                            photo.convert("RGB").save(slot_jpeg, format="JPEG", quality=90)
+                            problems = audit_placed_slot(
+                                slot_jpeg.getvalue(),
+                                shot=str(instructions.get("scene_type") or ""),
+                                min_faces=int(instructions.get("min_faces") or 0),
+                                max_faces=int(instructions.get("max_faces") if instructions.get("max_faces") is not None else 99),
+                                mask_points=points,
+                            )
+                            if problems:
+                                raise RuntimeError(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))
                             continue
                     draw.rectangle([x, y, x + w, y + h], outline=(80, 70, 60))
                 pages.append(page)

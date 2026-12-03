@@ -38,7 +38,7 @@ def sample_clip(path: Path, work: Path, step: float = 0.4) -> list[dict]:
         motion = 0.0
         if prev is not None:
             motion = sum(abs(a - b) for a, b in zip(small, prev)) / len(small)
-        if motion < 1.2:
+        if motion < 0.8:
             still += step
         else:
             still = 0.0
@@ -47,11 +47,11 @@ def sample_clip(path: Path, work: Path, step: float = 0.4) -> list[dict]:
             reasons.append("dark")
         elif brightness > 245:
             reasons.append("blank")
-        if sharp < 12:
+        if sharp < 80:
             reasons.append("blurry")
-        if motion > 38:
+        if motion > 28:
             reasons.append("shaky")
-        if still >= 1.2:
+        if motion < 0.8 or still >= 1.2:
             reasons.append("idle")
         rows.append({"t": round(index * step, 3), "brightness": brightness, "sharp": sharp, "motion": motion, "bad": reasons})
         prev = small
@@ -109,11 +109,16 @@ def render_title(brief: dict, photo: Path | None, dest: Path, event: str) -> Non
     frames = dest.parent / "title-frames"
     frames.mkdir(parents=True, exist_ok=True)
     portrait = Image.open(photo).convert("RGB") if photo and photo.is_file() else None
+    title = (brief.get("event_name") or brief.get("main_persons") or "This event").strip()
+    mains = (brief.get("main_persons") or "").strip()
+    if mains.lower() == title.lower():
+        mains = ""
+    when = (brief.get("date") or "").strip()
     lines = [
         spec["kicker"],
-        brief.get("event_name") or brief.get("main_persons") or "This event",
-        brief.get("main_persons") or "",
-        " · ".join(bit for bit in [brief.get("parents") and f"Parents {brief.get('parents')}", brief.get("venue"), brief.get("date")] if bit),
+        title,
+        mains,
+        " · ".join(bit for bit in [brief.get("parents") and f"Parents {brief.get('parents')}", brief.get("venue"), when] if bit),
     ]
     for index in range(75):
         t = index / 25

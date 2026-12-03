@@ -8,8 +8,11 @@ Each hole is a percentage of the landscape spread, read from the PSD preview.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from ..core.config import settings
 from ..schemas.album import AvailableTemplateResponse, CatalogSlotContent
+from .slot_mask import read_psd_masks, rect_mask
 
 # Sizes the unfinished generator emitted. They are not real Drive sheets.
 # Set CATALOG_REAL_SIZES=* once the 50-per-category library is the ATU source.
@@ -35,7 +38,7 @@ def atu_size_is_real(sheet_size: str | None) -> bool:
     return norm_size(sheet_size) in allowed
 
 
-def _slot(slot_id: str, x: float, y: float, w: float, h: float, roles: list[str], faces: int, text: str) -> CatalogSlotContent:
+def _slot(slot_id: str, x: float, y: float, w: float, h: float, roles: list[str], faces: int, text: str, scene: str | None = None) -> CatalogSlotContent:
     return CatalogSlotContent(
         slot_id=slot_id,
         x_pct=x,
@@ -48,7 +51,7 @@ def _slot(slot_id: str, x: float, y: float, w: float, h: float, roles: list[str]
         must_include_roles=roles,
         min_faces=faces,
         max_faces=faces,
-        scene_type="portrait" if faces <= 2 else "group",
+        scene_type=scene or ("portrait" if faces <= 1 else "couple" if faces == 2 else "group"),
     )
 
 
@@ -99,10 +102,10 @@ def drive_templates() -> list[AvailableTemplateResponse]:
             "15x28-1_5.png",
             "1 (5).psd",
             [
-                _slot("S1", 4, 28, 26, 18, ["bride"], 1, "Bride, left stack top."),
-                _slot("S2", 4, 48, 26, 18, ["groom"], 1, "Groom, left stack middle."),
-                _slot("S3", 4, 68, 26, 18, ["bride_mother", "bride_father"], 2, "Bride's parents, left stack bottom."),
-                _slot("S4", 56, 16, 22, 40, ["bride", "groom"], 2, "Bride and groom, right page."),
+                _slot("S1", 4, 28, 26, 18, ["bride", "groom"], 2, "Bride and groom, wide top.", "couple"),
+                _slot("S2", 4, 48, 26, 18, ["bride_mother", "bride_father"], 2, "Bride's parents, wide middle.", "family"),
+                _slot("S3", 4, 68, 26, 18, ["bride"], 1, "Bride, wide lower band.", "portrait"),
+                _slot("S4", 56, 16, 22, 40, ["groom"], 1, "Groom, right page.", "portrait"),
             ],
         ),
         _sheet(
@@ -168,6 +171,19 @@ def drive_for_filters(
     return drive_templates()
 
 
+def _mask_for(template_key: str, slot_id: str) -> dict:
+    """PSD layer mask when the file is beside the preview, otherwise the photo window."""
+    psd = Path(__file__).resolve().parent.parent / "static" / "drive" / f"{template_key}.psd"
+    if psd.is_file():
+        for mask in read_psd_masks(psd):
+            if slot_id.lower() in (mask.get("name") or "").lower():
+                return {"kind": mask["kind"], "points": mask["points"]}
+        found = read_psd_masks(psd)
+        if found:
+            return {"kind": found[0]["kind"], "points": found[0]["points"]}
+    return rect_mask()
+
+
 def drive_detail(template_id: str) -> dict | None:
     """ATU-shaped detail so template selection can build real holes."""
     key = template_id.split("drive:", 1)[-1]
@@ -195,6 +211,7 @@ def drive_detail(template_id: str) -> dict | None:
                     "sheet_index": 0,
                 },
                 "z_index": slot.z_index,
+                "mask": _mask_for(key, slot.slot_id),
             }
         )
     return {

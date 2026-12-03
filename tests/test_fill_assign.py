@@ -53,9 +53,73 @@ def test_required_person_has_zero_photos():
     slots = [_s("only", ["bride"], min_count=1, max_count=1, aspect=1)]
     photos = [_p("groom", ["groom"])]
     got = by_id(assign(slots, photos))["only"]
-    assert got.photo_id == "groom"
+    assert got.photo_id is None
     assert "Bride" in got.warning
+    assert got.match == "empty"
+
+
+def test_portrait_slot_rejects_a_group_photo():
+    slots = [_s("port", ["bride"], min_count=1, max_count=1, aspect=0.75, shot_type="portrait")]
+    group = _p(
+        "group",
+        ["bride", "groom"],
+        width=1600,
+        height=1000,
+        face_boxes=[(200, 200, 280, 280), (900, 180, 300, 300)],
+        shot_type="couple",
+    )
+    portrait = _p("solo", ["bride"], width=900, height=1400, face_boxes=[(250, 180, 320, 400)])
+    got = by_id(assign(slots, [group, portrait]))["port"]
+    assert got.photo_id == "solo"
+
+
+def test_vertical_portrait_is_rejected_for_a_horizontal_slot():
+    slots = [_s("wide", ["bride", "groom"], min_count=2, max_count=2, aspect=2.4, shot_type="couple")]
+    vertical = _p("tall", ["bride", "groom"], width=800, height=1400, face_boxes=[(200, 200, 180, 200), (200, 700, 180, 200)])
+    wide = _p("wide", ["bride", "groom"], width=1800, height=1100, face_boxes=[(300, 250, 280, 320), (1000, 240, 280, 320)])
+    got = by_id(assign(slots, [vertical, wide]))["wide"]
+    assert got.photo_id == "wide"
+
+
+def test_groom_is_not_placed_in_his_mothers_hole():
+    names = {"groom": "Karthik, Groom", "groom_mother": "Lakshmi, Groom's mother"}
+    slots = [
+        _s("portrait", ["groom"], names=names, min_count=1, max_count=1, aspect=1, order=1),
+        _s("mother", ["groom_mother"], names=names, min_count=1, max_count=1, aspect=1, order=0),
+    ]
+    photos = [_p("groom", ["groom"])]
+    got = by_id(assign(slots, photos))
+    assert got["portrait"].photo_id == "groom"
+    assert got["portrait"].match == "exact"
+    assert got["mother"].photo_id is None
+    assert "Lakshmi" in got["mother"].warning
+
+
+def test_partial_only_when_the_leftover_covers_someone_required():
+    names = {"groom_father": "Raman, Groom's father", "groom_mother": "Lakshmi, Groom's mother"}
+    slots = [_s("parents", ["groom_father", "groom_mother"], names=names, min_count=1, max_count=2, aspect=1.2)]
+    photos = [_p("dad", ["groom_father"])]
+    got = by_id(assign(slots, photos))["parents"]
+    assert got.photo_id == "dad"
     assert got.match == "partial"
+    assert "Lakshmi" in got.missing[0] or "Lakshmi" in got.warning
+
+
+def test_exact_role_holes_are_filled_before_a_shared_group():
+    slots = [
+        _s("couple", ["bride", "groom"], min_count=2, max_count=2, aspect=1.4, order=0),
+        _s("bride", ["bride"], min_count=1, max_count=1, aspect=0.8, order=1),
+        _s("groom", ["groom"], min_count=1, max_count=1, aspect=0.8, order=2),
+    ]
+    photos = [
+        _p("pair", ["bride", "groom"], face_boxes=[(400, 300, 280, 280), (900, 300, 280, 280)]),
+        _p("her", ["bride"]),
+        _p("him", ["groom"]),
+    ]
+    got = by_id(assign(slots, photos))
+    assert got["couple"].photo_id == "pair"
+    assert got["bride"].photo_id == "her"
+    assert got["groom"].photo_id == "him"
 
 
 def test_person_only_in_a_group_shot():
@@ -86,7 +150,8 @@ def test_registry_change_reassigns():
     slots = [_s("a", ["bride"], min_count=1, max_count=1, aspect=1)]
     before = _p("pic", [])
     first = by_id(assign(slots, [before]))["a"]
-    assert first.match == "partial"
+    assert first.photo_id is None
+    assert first.match == "empty"
     after = _p("pic", ["bride"])
     second = by_id(assign(slots, [after]))["a"]
     assert second.match == "exact"
