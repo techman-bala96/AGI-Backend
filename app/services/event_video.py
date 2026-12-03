@@ -103,6 +103,7 @@ def _score_frames(frames: list[tuple[float, np.ndarray]]) -> list[dict]:
                 "blur": blur,
                 "motion": motion,
                 "faces": len(faces),
+                "face_cx": (faces[0]["bbox"][0] + faces[0]["bbox"][2] / 2) / image.shape[1] if faces else None,
                 "face_height": max((face["bbox"][3] for face in faces), default=0.0),
                 "eye_open": eye,
                 "smile": smile,
@@ -123,7 +124,9 @@ def _mark_bad(rows: list[dict]) -> None:
         if row["eye_open"] is not None and row["faces"] and face_height >= 70 and row["eye_open"] < 0.12:
             reasons.append("eyes_closed")
         window = rows[max(0, index - 3) : index + 1]
-        if len(window) >= 4 and all(item["motion"] > 14 for item in window):
+        centers = [item["face_cx"] for item in window if item["face_cx"] is not None]
+        jumped = len(centers) >= 2 and max(centers) - min(centers) > 0.28
+        if len(window) >= 4 and all(item["motion"] > 22 for item in window) and (jumped or all(item["faces"] == 0 for item in window)):
             reasons.append("shaky")
         idle = rows[max(0, index - 5) : index + 1]
         if len(idle) >= 6 and all(item["motion"] < 3.5 and item["faces"] == 0 for item in idle):
