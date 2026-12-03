@@ -44,8 +44,9 @@ class SlotAssignmentService:
                 preview_url = None
                 if sl.image_id:
                     img = await self._images.get_by_id(sl.image_id)
-                    if img and getattr(img, "preview_url", None):
-                        preview_url = storage_service.get_presigned_url(img.preview_url, expires_in=3600)
+                    if img:
+                        key = img.preview_url or img.storage_path
+                        preview_url = storage_service.playback_url(key)
                 slot_list.append(self._slot_response(sl, preview_url))
             out.append(
                 SheetResponse(
@@ -69,6 +70,11 @@ class SlotAssignmentService:
         sl = await self._sheets_slots.get_slot_by_id(slot_id)
         if not sl:
             raise HTTPException(status_code=404, detail="Slot not found")
+        if payload.image_id is not None:
+            img = await self._images.get_by_id(payload.image_id)
+            if not img:
+                raise HTTPException(status_code=404, detail="Image not found")
+            sl.image_id = img.id
         if payload.edit_params is not None:
             sl.edit_params = {**(sl.edit_params or {}), **payload.edit_params}
         if payload.crop_data is not None:
@@ -77,7 +83,7 @@ class SlotAssignmentService:
             sl.rotation = payload.rotation
         if payload.filter_data is not None:
             sl.filter_data = payload.filter_data
-        sl.status = "MANUAL_OVERRIDE"
+        sl.status = "MANUAL_OVERRIDE" if sl.image_id else sl.status
         await self._sheets_slots.commit()
         await self._sheets_slots.refresh(sl)
         return self._slot_response(sl)

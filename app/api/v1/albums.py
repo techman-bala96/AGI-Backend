@@ -76,6 +76,8 @@ async def get_available_templates(
     resolution_dpi: Optional[int] = Query(default=None, description="Print resolution dpi"),
     bit_depth: Optional[int] = Query(default=None, description="Color bit depth 8|16|32"),
     color_mode: Optional[str] = Query(default=None, description="Color mode e.g. RGB"),
+    orientation: Optional[str] = Query(default=None, description="LANDSCAPE | PORTRAIT"),
+    include_slots: bool = Query(default=True, description="Attach per-slot catalog content"),
     service: AlbumCrudService = Depends(get_album_crud_service),
 ):
     try:
@@ -84,9 +86,11 @@ async def get_available_templates(
             style_family=style_family,
             style_type=style_type,
             sheet_size=sheet_size,
+            orientation=orientation,
             resolution_dpi=resolution_dpi,
             bit_depth=bit_depth,
             color_mode=color_mode,
+            include_slots=include_slots,
         )
     except AlbumNotFoundError:
         raise HTTPException(status_code=404, detail="Album not found") from None

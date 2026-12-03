@@ -1,0 +1,234 @@
+"""Print PDF and film renders that run in-process when the worker queue is down.
+
+Original uploads stay on disk. The PDF composites slot crops. The film trims
+real footage and mixes uploaded songs with ffmpeg — it is not a photo slideshow.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from ..db.session import AsyncSessionLocal
+from ..models.models import Album, FilmEdit, FilmRenderJob, FootageClip, Image, RenderJob, Sheet, SongTrack
+from .storage import storage_service
+
+
+def _probe(path: Path) -> dict:
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration:stream=width,height,codec_type",
+                "-of", "json", str(path),
+            ],
+            capture_output=True, text=True, timeout=60,
+        )
+        data = json.loads(proc.stdout or "{}")
+    except Exception:
+        return {}
+    duration = None
+    try:
+        duration = float((data.get("format") or {}).get("duration") or 0) or None
+    except (TypeError, ValueError):
+        duration = None
+    width = height = None
+    for stream in data.get("streams") or []:
+        if stream.get("codec_type") == "video" and width is None:
+            width = stream.get("width")
+            height = stream.get("height")
+    return {"duration": duration, "width": width, "height": height}
+
+
+def probe_media(key: str) -> dict:
+    if storage_service.mode != "local":
+        return {}
+    path = storage_service._path(key)
+    if not path.is_file():
+        return {}
+    return _probe(path)
+
+
+def _apply_edit(img, edit: dict | None):
+    from PIL import Image as PILImage, ImageEnhance, ImageOps
+
+    if not edit:
+        return img.convert("RGB")
+    im = img.convert("RGB")
+    crop = edit.get("crop") or {}
+    if crop:
+        w, h = im.size
+        x = int(float(crop.get("x", 0)) / 100 * w)
+        y = int(float(crop.get("y", 0)) / 100 * h)
+        cw = int(float(crop.get("width", 100)) / 100 * w)
+        ch = int(float(crop.get("height", 100)) / 100 * h)
+        cw = max(1, min(cw, w - x))
+        ch = max(1, min(ch, h - y))
+        im = im.crop((x, y, x + cw, y + ch))
+    rot = float(edit.get("rotation") or 0)
+    if rot:
+        im = im.rotate(-rot, expand=True, fillcolor=(20, 17, 15))
+    exposure = float(edit.get("exposure") or 0)
+    if exposure:
+        factor = 2 ** max(-2, min(2, exposure))
+        im = ImageEnhance.Brightness(im).enhance(factor)
+    contrast = float(edit.get("contrast") or 0)
+    if contrast:
+        im = ImageEnhance.Contrast(im).enhance(1 + max(-100, min(100, contrast)) / 100)
+    vibrance = float(edit.get("vibrance") or 0)
+    if vibrance:
+        im = ImageEnhance.Color(im).enhance(1 + max(-100, min(100, vibrance)) / 150)
+    temp = float(edit.get("temperature") or 0)
+    if temp:
+        r, g, b = im.split()
+        shift = int(max(-40, min(40, temp / 2)))
+        r = r.point(lambda p: max(0, min(255, p + shift)))
+        b = b.point(lambda p: max(0, min(255, p - shift)))
+        im = PILImage.merge("RGB", (r, g, b))
+    return im
+
+
+async def render_album_pdf(album_id: int, job_id: int) -> None:
+    from PIL import Image as PILImage, ImageDraw
+
+    async with AsyncSessionLocal() as session:
+        job = await session.get(RenderJob, job_id)
+        album = await session.get(Album, album_id)
+        if not job or not album:
+            return
+        job.status = "RUNNING"
+        job.started_at = datetime.now(timezone.utc)
+        await session.commit()
+        try:
+            sheets = (
+                await session.execute(
+                    select(Sheet).where(Sheet.album_id == album_id).order_by(Sheet.order).options(selectinload(Sheet.slots))
+                )
+            ).scalars().unique().all()
+            pages = []
+            for sheet in sheets:
+                page = PILImage.new("RGB", (1680, 900), (243, 238, 230))
+                draw = ImageDraw.Draw(page)
+                for slot in sheet.slots or []:
+                    x = int((slot.x_pct or 0) / 100 * 1680)
+                    y = int((slot.y_pct or 0) / 100 * 900)
+                    w = max(1, int((slot.width_pct or 0) / 100 * 1680))
+                    h = max(1, int((slot.height_pct or 0) / 100 * 900))
+                    if slot.image_id:
+                        img_row = await session.get(Image, slot.image_id)
+                        if img_row and storage_service.exists(img_row.storage_path):
+                            raw = storage_service.get_bytes(img_row.storage_path)
+                            from io import BytesIO
+                            photo = PILImage.open(BytesIO(raw))
+                            photo = _apply_edit(photo, {**(img_row.edit_params or {}), **(slot.edit_params or {}), "crop": slot.crop_data or (img_row.edit_params or {}).get("crop"), "rotation": slot.rotation or 0})
+                            photo = photo.resize((w, h))
+                            page.paste(photo, (x, y))
+                            continue
+                    draw.rectangle([x, y, x + w, y + h], outline=(80, 70, 60))
+                pages.append(page)
+            if not pages:
+                pages.append(PILImage.new("RGB", (1680, 900), (243, 238, 230)))
+            key = storage_service.key_render(album_id, job_id, "album.pdf")
+            from io import BytesIO
+            buf = BytesIO()
+            pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:], resolution=300.0)
+            storage_service.put_bytes(buf.getvalue(), key, "application/pdf")
+            job.status = "COMPLETED"
+            job.output_pdf_url = storage_service.playback_url(key)
+            job.finished_at = datetime.now(timezone.utc)
+            album.status = "READY"
+        except Exception as exc:
+            job.status = "FAILED"
+            job.error_message = str(exc)
+            job.finished_at = datetime.now(timezone.utc)
+            album.status = "FAILED"
+        await session.commit()
+
+
+def _run(cmd: list[str]) -> None:
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-800:] or "ffmpeg failed")
+
+
+async def render_film(album_id: int, job_id: int) -> None:
+    async with AsyncSessionLocal() as session:
+        job = await session.get(FilmRenderJob, job_id)
+        if not job:
+            return
+        job.status = "RUNNING"
+        job.progress = 0.05
+        await session.commit()
+        work = storage_service.root / "film-work" / str(job_id)
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            edit = (
+                await session.execute(select(FilmEdit).where(FilmEdit.album_id == album_id))
+            ).scalar_one_or_none()
+            timeline = (edit.timeline_json if edit else None) or {}
+            clips = list(timeline.get("clips") or [])
+            clips.sort(key=lambda c: int(c.get("order") or 0))
+            if not clips:
+                raise RuntimeError("Add at least one footage clip to the timeline before rendering.")
+            segments: list[Path] = []
+            for i, clip in enumerate(clips):
+                row = await session.get(FootageClip, int(clip["footage_id"]))
+                if not row or not storage_service.exists(row.storage_path):
+                    raise RuntimeError(f"Footage {clip.get('footage_id')} is missing from storage.")
+                src = storage_service._path(row.storage_path)
+                seg = work / f"seg{i:03d}.mp4"
+                start = float(clip.get("in_sec") or 0)
+                end = clip.get("out_sec")
+                cmd = ["ffmpeg", "-y", "-ss", str(start)]
+                if end is not None and float(end) > start:
+                    cmd += ["-to", str(end)]
+                cmd += ["-i", str(src), "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)]
+                _run(cmd)
+                segments.append(seg)
+                job.progress = 0.1 + 0.5 * ((i + 1) / len(clips))
+                await session.commit()
+            concat = work / "concat.txt"
+            concat.write_text("".join(f"file '{p}'\n" for p in segments))
+            video_only = work / "video.mp4"
+            _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(video_only)])
+            songs = list(timeline.get("songs") or [])
+            out = work / "film.mp4"
+            if songs:
+                inputs = ["-i", str(video_only)]
+                filters = []
+                for n, song in enumerate(songs):
+                    row = await session.get(SongTrack, int(song["song_id"]))
+                    if not row or not storage_service.exists(row.storage_path):
+                        raise RuntimeError(f"Song {song.get('song_id')} is missing from storage.")
+                    inputs += ["-i", str(storage_service._path(row.storage_path))]
+                    delay = int(float(song.get("start_sec") or 0) * 1000)
+                    vol = float(song.get("volume_db") if song.get("volume_db") is not None else (timeline.get("volumes") or {}).get("song", -6))
+                    filters.append(f"[{n+1}:a]adelay={delay}|{delay},volume={vol}dB[a{n}]")
+                mix = "".join(f"[a{n}]" for n in range(len(songs))) + f"amix=inputs={len(songs)}:duration=longest[a]"
+                _run(
+                    ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters + [mix]),
+                     "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(out)]
+                )
+            else:
+                out = video_only
+            key = f"films/{album_id}/{job_id}/film.mp4"
+            if storage_service.mode == "local":
+                dest = storage_service._path(key)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                import shutil
+                shutil.copyfile(out, dest)
+            else:
+                storage_service.put_bytes(out.read_bytes(), key, "video/mp4")
+            job.status = "COMPLETED"
+            job.progress = 1
+            job.output_path = key
+            job.finished_at = datetime.now(timezone.utc)
+        except Exception as exc:
+            job.status = "FAILED"
+            job.error_message = str(exc)[:1000]
+            job.finished_at = datetime.now(timezone.utc)
+        await session.commit()

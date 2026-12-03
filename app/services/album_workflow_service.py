@@ -31,12 +31,24 @@ from ..schemas.album import (
 )
 from ..services.atu_templates import get_template as atu_get_template
 from ..services.export import export_service
+from ..services.catalog_slots import frame_from_atu_slot, norm_orientation, sheet_groups
 from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
 from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
 from ..worker import celery_app
+
+
+def _broker_up() -> bool:
+    import socket
+
+    try:
+        sock = socket.create_connection(("127.0.0.1", 6379), 0.3)
+        sock.close()
+        return True
+    except OSError:
+        return False
 
 
 def _progress_message(status: str) -> str:
@@ -88,56 +100,42 @@ class AlbumWorkflowService:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
 
-        canvas_w = float(atu_template.get("canvas_width") or 1)
-        canvas_h = float(atu_template.get("canvas_height") or 1)
-        raw_slots = atu_template.get("slots") or []
-        frames: list[dict] = []
-        for idx, slot in enumerate(raw_slots):
-            bbox = slot.get("bbox") or {}
-            bbox_norm = slot.get("bbox_norm") or {}
-            x_pct = float(bbox_norm.get("x", (float(bbox.get("x", 0)) / canvas_w))) * 100.0
-            y_pct = float(bbox_norm.get("y", (float(bbox.get("y", 0)) / canvas_h))) * 100.0
-            w_pct = float(bbox_norm.get("w", (float(bbox.get("w", 0)) / canvas_w))) * 100.0
-            h_pct = float(bbox_norm.get("h", (float(bbox.get("h", 0)) / canvas_h))) * 100.0
-            instruction_text = slot.get("instruction_text")
-            slot_name = slot.get("slot_name", f"slot_{idx}")
-            raw_brief = slot.get("slot_brief")
-            if isinstance(raw_brief, dict):
-                slot_brief = raw_brief
-            elif raw_brief is None:
-                slot_brief = None
-            else:
-                # Pydantic model dumped oddly
-                slot_brief = getattr(raw_brief, "model_dump", lambda: None)()
-            instructions = build_slot_instructions(
-                instruction_text=instruction_text,
-                slot_brief=slot_brief,
-                slot_name=slot_name,
-            )
-            frames.append(
-                {
-                    "slot_id": slot_name,
-                    "x_pct": x_pct,
-                    "y_pct": y_pct,
-                    "w_pct": w_pct,
-                    "h_pct": h_pct,
-                    "z_index": int(slot.get("z_index", idx)),
-                    "instructions": instructions,
-                }
-            )
+        canvas_w = float(atu_template.get("canvas_width") or 1) or 1
+        canvas_h = float(atu_template.get("canvas_height") or 1) or 1
+        groups = sheet_groups(atu_template)
+        sheet_defs: list[tuple[int, list[dict]]] = []
+        for sheet_index, raw_slots, _meta in groups:
+            frames = [
+                frame_from_atu_slot(slot, canvas_w, canvas_h, idx)
+                for idx, slot in enumerate(raw_slots)
+                if isinstance(slot, dict)
+            ]
+            sheet_defs.append((sheet_index, frames))
+        if not sheet_defs:
+            raise HTTPException(status_code=400, detail="Template has no sheets or slots")
 
+        await self._replace_album_sheets(album_id)
+
+        if atu_template.get("orientation"):
+            album.orientation = norm_orientation(atu_template.get("orientation"))
+        if atu_template.get("sheet_size"):
+            album.album_size = atu_template.get("sheet_size")
+        album.sheet_count = len(sheet_defs)
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,
             sheet_size=album.album_size,
-            min_sheets=1,
-            max_sheets=999,
+            min_sheets=len(sheet_defs),
+            max_sheets=len(sheet_defs),
             preview_image_url=atu_template.get("preview_url"),
             template_json={
                 "source": "ATU",
                 "atu_template_id": atu_template_id,
                 "style_tags": [atu_template.get("style_type")] if atu_template.get("style_type") else [],
-                "sheets": [{"sheet_index": 0, "frames": frames}],
+                "sheet_count": len(sheet_defs),
+                "sheets": [
+                    {"sheet_index": idx, "frames": frames} for idx, frames in sheet_defs
+                ],
             },
             version="psd-blueprint-v1",
             is_public=True,
@@ -145,32 +143,19 @@ class AlbumWorkflowService:
         )
         await self._templates.add_template(template)
         await self._templates.flush()
-        await self._templates.add_template_sheet(
-            TemplateSheet(
-                template_id=template.id,
-                sheet_index=0,
-                layout_json={"frames": frames},
+        for order, (sheet_index, frames) in enumerate(sheet_defs):
+            layout = {"frames": frames, "sheet_index": sheet_index}
+            await self._templates.add_template_sheet(
+                TemplateSheet(template_id=template.id, sheet_index=sheet_index, layout_json=layout)
             )
-        )
-        album.template_id = template.id
-        album.status = "CONFIGURING_TEMPLATE_SELECTED"
-        template_sheets = await self._templates.list_sheets_ordered(template.id)
-        if not template_sheets:
-            raise HTTPException(status_code=400, detail="Template has no sheet definitions")
-        for i in range(album.sheet_count):
-            ts = template_sheets[i % len(template_sheets)]
-            sheet = Sheet(album_id=album_id, order=i, layout_json=ts.layout_json)
+            sheet = Sheet(album_id=album_id, order=order, layout_json=layout)
             await self._sheets_slots.add_sheet(sheet)
             await self._sheets_slots.flush()
-            fr = (ts.layout_json or {}).get("frames", []) if isinstance(ts.layout_json, dict) else []
-            if not fr and isinstance(ts.layout_json, list):
-                fr = ts.layout_json
-            for j, frame in enumerate(fr):
-                slot_id_str = frame.get("slot_id", f"slot_{j}")
+            for j, frame in enumerate(frames):
                 instructions = frame.get("instructions") or {}
                 slot = Slot(
                     sheet_id=sheet.id,
-                    slot_id_in_layout=slot_id_str,
+                    slot_id_in_layout=frame.get("slot_id", f"slot_{j}"),
                     x_pct=float(frame.get("x_pct", 0)),
                     y_pct=float(frame.get("y_pct", 0)),
                     width_pct=float(frame.get("w_pct", frame.get("width_pct", 100))),
@@ -180,24 +165,54 @@ class AlbumWorkflowService:
                 )
                 await self._sheets_slots.add_slot(slot)
                 await self._sheets_slots.flush()
-                # Seed SlotRule from ATU slot_brief (roles resolved later after Faces step)
                 fields = rule_fields_from_instructions(instructions)
-                rule = SlotRule(
-                    slot_id=slot.id,
-                    must_include_roles=fields["must_include_roles"] or None,
-                    must_exclude_roles=fields["must_exclude_roles"] or None,
-                    min_faces=fields["min_faces"],
-                    max_faces=fields["max_faces"],
-                    pose_type=fields["pose_type"],
-                    required_objects=fields["required_objects"] or None,
-                    scene_type=instructions.get("scene_type"),
-                    chapter=instructions.get("chapter"),
-                    priority=j,
-                    min_quality_score=0.12,
+                self._session.add(
+                    SlotRule(
+                        slot_id=slot.id,
+                        must_include_roles=fields["must_include_roles"] or None,
+                        must_exclude_roles=fields["must_exclude_roles"] or None,
+                        min_faces=fields["min_faces"],
+                        max_faces=fields["max_faces"],
+                        pose_type=fields["pose_type"],
+                        required_objects=fields["required_objects"] or None,
+                        scene_type=instructions.get("scene_type"),
+                        chapter=instructions.get("chapter"),
+                        priority=j,
+                        min_quality_score=0.12,
+                    )
                 )
-                self._session.add(rule)
+        album.template_id = template.id
+        album.status = "CONFIGURING_TEMPLATE_SELECTED"
         await self._albums.commit()
-        return {"message": "Template selected", "album_id": album_id, "template_id": template.id}
+        return {
+            "message": "Template selected",
+            "album_id": album_id,
+            "template_id": template.id,
+            "sheet_count": len(sheet_defs),
+            "slot_count": sum(len(frames) for _, frames in sheet_defs),
+        }
+
+    async def _replace_album_sheets(self, album_id: int) -> None:
+        """Drop previous spreads so selecting another catalog template replaces them."""
+        from sqlalchemy import delete, select
+
+        sheet_ids = list(
+            (
+                await self._session.execute(select(Sheet.id).where(Sheet.album_id == album_id))
+            ).scalars()
+        )
+        if not sheet_ids:
+            return
+        slot_ids = list(
+            (
+                await self._session.execute(select(Slot.id).where(Slot.sheet_id.in_(sheet_ids)))
+            ).scalars()
+        )
+        if slot_ids:
+            await self._session.execute(delete(SlotRule).where(SlotRule.slot_id.in_(slot_ids)))
+            await self._session.execute(delete(Slot).where(Slot.id.in_(slot_ids)))
+        await self._session.execute(delete(Sheet).where(Sheet.id.in_(sheet_ids)))
+        await self._session.flush()
 
     async def create_identity(
         self,
@@ -414,11 +429,40 @@ class AlbumWorkflowService:
             raise HTTPException(status_code=404, detail="Album not found")
         album.status = "AUTO_FILL_RUNNING"
         await self._albums.commit()
-        celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+        if _broker_up():
+            try:
+                celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+                return
+            except Exception:
+                pass
+        await self._fill_slots_in_order(album_id)
+        album.status = "AUTO_FILLED"
+        await self._albums.commit()
+
+    async def _fill_slots_in_order(self, album_id: int) -> None:
+        """Place uploaded photos into empty holes when the AI worker is offline."""
+        from sqlalchemy import select
+
+        from ..models.models import Image
+
+        images = list(
+            (await self._session.execute(select(Image).where(Image.album_id == album_id).order_by(Image.id))).scalars()
+        )
+        if not images:
+            return
+        sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
+        cursor = 0
+        for sheet in sheets:
+            slots = await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id)
+            for slot in slots:
+                if slot.image_id:
+                    continue
+                slot.image_id = images[cursor % len(images)].id
+                slot.status = "AUTO_FILLED"
+                cursor += 1
+        await self._session.commit()
 
     async def trigger_render(self, album_id: int) -> int:
-        from datetime import datetime
-
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
@@ -428,7 +472,16 @@ class AlbumWorkflowService:
         await self._render_jobs.refresh(job)
         album.status = "RENDER_RUNNING"
         await self._albums.commit()
-        celery_app.send_task("render_album_task", args=[album_id, job.id], queue="render")
+        if _broker_up():
+            try:
+                celery_app.send_task("render_album_task", args=[album_id, job.id], queue="render")
+                return job.id
+            except Exception:
+                pass
+        import asyncio
+        from .studio_jobs import render_album_pdf
+
+        asyncio.create_task(render_album_pdf(album_id, job.id))
         return job.id
 
     async def list_render_jobs(self, album_id: int) -> list[RenderJob]:

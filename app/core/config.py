@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     # ATU (Template extraction service) integration
     ATU_API_BASE_URL: str = "http://localhost:8012/api/v1"
 
+    # local | s3 | auto (try MinIO, fall back to disk)
+    STORAGE_BACKEND: str = "auto"
+    PUBLIC_BASE_URL: str = "http://127.0.0.1:8001"
+    # Print locks for the studio. Catalog cards are not invented to match these.
+    PRINT_DPI: int = 300
+    PRINT_BIT_DEPTH: int = 16
+
     class Config:
         case_sensitive = True
         extra = "ignore"  # ignore extra env vars (e.g. KMP_DUPLICATE_LIB_OK) in .env
