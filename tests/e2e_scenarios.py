@@ -18,7 +18,7 @@ from PIL import Image
 
 from app.services.admin_quality_gate import filled_problems
 from app.services.derivatives import make_proxy, open_rgb
-from app.services.event_video import assemble_event_video
+from app.services.event_video import render_event_film
 from app.services.print_pdf import write_print_pdf
 from app.services.render_engine import apply_ops
 from app.services.scene_match import has_defect
@@ -264,21 +264,28 @@ def export_pdf() -> str:
 
 
 def event_video_from_footage() -> str:
+    groom = Path("/agent/repos/ATU-Backend/fixtures/spread_library/sample_images/gen-fullhead-wedding-groom-tuxedo.jpg")
+    if not groom.exists():
+        raise AssertionError("a full-head portrait is missing, so the sample film cannot be built")
     folder = ROOT / "storage" / "e2e"
     folder.mkdir(parents=True, exist_ok=True)
+    dark = folder / "dark.mp4"
+    good = folder / "good.mp4"
     footage = folder / "raw-footage.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=1.5", "-pix_fmt", "yuv420p", str(dark)], check=True, capture_output=True)
     subprocess.run(
-        [
-            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x224466:s=320x180:d=1",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(footage),
-        ],
+        ["ffmpeg", "-y", "-loop", "1", "-i", str(groom), "-vf", "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2", "-t", "2.5", "-pix_fmt", "yuv420p", str(good)],
         check=True,
         capture_output=True,
     )
-    result = assemble_event_video(footage, folder / "event.mp4")
-    assert result["video_streams"] == 1
+    listing = folder / "list.txt"
+    listing.write_text(f"file '{dark}'\nfile '{good}'\n", encoding="utf-8")
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(footage)], check=True, capture_output=True)
+    result = render_event_film(footage, folder / "event.mp4", event="wedding", people="The couple", venue="The hall", date="12 March 2026")
     assert result["bytes"] > 0
-    return f"assembled event.mp4 ({result['bytes']} bytes) from raw footage"
+    assert "dark" in result["removed_reasons"]
+    assert result["kept"]
+    return f"highlight {result['duration']:.1f}s, removed {', '.join(result['removed_reasons'])}, kept {len(result['kept'])} moments"
 
 
 def http_api_postgres() -> str:
