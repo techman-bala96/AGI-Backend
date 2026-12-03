@@ -13,11 +13,11 @@ def _opencv_descriptor(image_bgr: np.ndarray) -> np.ndarray | None:
     cascade = cv2.CascadeClassifier(cascade_path)
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     boxes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(24, 24))
+    h, w = gray.shape[:2]
     if len(boxes) == 0:
-        h, w = gray.shape[:2]
         x, y, bw, bh = int(w * 0.2), int(h * 0.1), int(w * 0.6), int(h * 0.7)
     else:
-        x, y, bw, bh = max(boxes, key=lambda b: b[2] * b[3])
+        x, y, bw, bh = max(boxes, key=lambda b: int(b[2]) * int(b[3]))
     crop = gray[max(0, y) : y + bh, max(0, x) : x + bw]
     if crop.size == 0:
         return None
