@@ -153,13 +153,23 @@ def _keep_ranges(rows: list[dict], step: float) -> list[dict]:
     return [item for item in ranges if item["end"] - item["start"] >= 0.6]
 
 
+_EVENT_MOMENTS = {
+    "birthday": {"cake_cutting", "group_photo", "candid"},
+}
+
+
 def _order(event: str, ranges: list[dict]) -> list[dict]:
+    allowed = _EVENT_MOMENTS.get(event)
+    if allowed is not None:
+        ranges = [item for item in ranges if item["moment"] in allowed]
     story = _story(event)
+
     def rank(item):
         try:
             return story.index(item["moment"])
         except ValueError:
             return len(story) + 1
+
     return sorted(ranges, key=lambda item: (rank(item), item["start"]))
 
 
@@ -221,6 +231,23 @@ def _card(path: Path, lines: list[str], size: tuple[int, int], seconds: float = 
     )
 
 
+def _content_crop(footage: Path, start: float, duration: float) -> str:
+    """Drop baked-in black bars so a portrait is not left floating in black."""
+    probe = subprocess.run(
+        [
+            "ffmpeg", "-ss", f"{start:.3f}", "-t", f"{min(duration, 1.0):.3f}", "-i", str(footage),
+            "-vf", "cropdetect=limit=24:round=2", "-f", "null", "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    crop = None
+    for line in probe.stderr.splitlines():
+        if "crop=" in line:
+            crop = line.rsplit("crop=", 1)[-1].split(" ")[0].strip()
+    return crop or ""
+
+
 def _cut(footage: Path, ranges: list[dict], folder: Path, size: tuple[int, int]) -> list[Path]:
     clips = []
     folder.mkdir(parents=True, exist_ok=True)
@@ -228,15 +255,17 @@ def _cut(footage: Path, ranges: list[dict], folder: Path, size: tuple[int, int])
     for index, item in enumerate(ranges):
         target = folder / f"keep-{index:02d}.mp4"
         duration = max(0.4, item["end"] - item["start"])
-        fade = min(0.25, duration / 3)
+        crop = _content_crop(footage, item["start"], duration)
+        crop_filter = f"crop={crop}," if crop else ""
         completed = subprocess.run(
             [
                 "ffmpeg", "-y",
                 "-ss", f"{item['start']:.3f}", "-t", f"{duration:.3f}", "-i", str(footage),
                 "-vf", (
                     "setpts=PTS-STARTPTS,"
+                    f"{crop_filter}"
                     f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                    f"fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0.0, duration - fade):.3f}:d={fade:.3f}"
+                    "colorlevels=romin=0.14:gomin=0.14:bomin=0.14"
                 ),
                 "-an", "-pix_fmt", "yuv420p", str(target),
             ],
@@ -249,6 +278,7 @@ def _cut(footage: Path, ranges: list[dict], folder: Path, size: tuple[int, int])
 
 
 def _concat(clips: list[Path], output: Path) -> None:
+    """Join clips directly. A fade-to-black between segments leaves a black gap, so it is not used."""
     listing = output.with_suffix(".txt")
     listing.write_text("".join(f"file '{clip}'\n" for clip in clips), encoding="utf-8")
     subprocess.run(
