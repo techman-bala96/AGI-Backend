@@ -109,7 +109,7 @@ class AvailableTemplateResponse(BaseModel):
     version: str
     style_tags: Optional[List[str]] = None
     # Gambit catalog fields (Traditional/Candid funnel) — optional until ATU tags packs
-    style_family: Optional[str] = None  # traditional | candid
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid
     sheet_size: Optional[str] = None
     resolution_dpi: Optional[int] = None
     bit_depth: Optional[int] = None

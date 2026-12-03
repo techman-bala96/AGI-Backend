@@ -33,11 +33,12 @@ def list_templates(
     orientation: str,
     sheet_size: str | None = None,
     style_type: str | None = None,
+    style_family: str | None = None,
     resolution_dpi: int | None = None,
     bit_depth: int | None = None,
     color_mode: str | None = None,
 ) -> list[dict]:
-    """Fetch ATU templates. Extra catalog params are forwarded for future ATU filters."""
+    """Fetch ATU templates. Orientation, size, dpi, bit depth, and look are forwarded."""
     query: dict[str, str] = {
         "event_type": event_type,
         "orientation": _orientation_to_atu(orientation),
@@ -46,6 +47,8 @@ def list_templates(
         query["sheet_size"] = sheet_size
     if style_type:
         query["style_type"] = style_type
+    if style_family:
+        query["style_family"] = style_family
     if resolution_dpi is not None:
         query["resolution_dpi"] = str(resolution_dpi)
     if bit_depth is not None:

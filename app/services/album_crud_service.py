@@ -95,6 +95,7 @@ class AlbumCrudService:
                 orientation=album.orientation,
                 sheet_size=effective_sheet_size,
                 style_type=atu_style,
+                style_family=style_family,
                 resolution_dpi=resolution_dpi,
                 bit_depth=bit_depth,
                 color_mode=color_mode,
@@ -105,8 +106,8 @@ class AlbumCrudService:
         out: list[AvailableTemplateResponse] = []
         for t in templates:
             raw_style = t.get("style_type")
-            family = _derive_style_family(raw_style)
-            if style_family and not _matches_style_family(raw_style, style_family):
+            family = t.get("style_family") or _derive_style_family(raw_style)
+            if style_family and not _matches_style_family(raw_style, style_family, explicit=family):
                 continue
             # Soft-filter dpi / bit when ATU (or future fields) include them
             t_dpi = t.get("resolution_dpi")
@@ -137,25 +138,54 @@ class AlbumCrudService:
         return out
 
 
+def _canonical_family(value: str | None) -> str | None:
+    """traditional | candid | traditional_candid. ``both`` is Traditional + Candid."""
+    if not value or not str(value).strip():
+        return None
+    compact = (
+        str(value)
+        .strip()
+        .lower()
+        .replace(" ", "")
+        .replace("+", "")
+        .replace("_", "")
+        .replace("-", "")
+        .replace("&", "")
+    )
+    if compact in {"traditionalcandid", "traditionalandcandid", "both"}:
+        return "traditional_candid"
+    if compact in {"candid", "candy"}:
+        return "candid"
+    if compact == "traditional":
+        return "traditional"
+    return None
+
+
 def _derive_style_family(style_type: str | None) -> str | None:
-    """Map ATU style_type → traditional | candid. Unlabeled packs default to candid."""
+    """Map a style label to traditional, candid, or traditional_candid."""
     if not style_type or not str(style_type).strip():
         return "candid"
-    v = str(style_type).strip().lower()
-    if (
-        v == "candid"
-        or v.startswith("candid")
-        or " candid" in f" {v}"
-        or v == "candy"
-        or v.startswith("candy")
-    ):
+    direct = _canonical_family(style_type)
+    if direct:
+        return direct
+    text = str(style_type).strip().lower()
+    has_traditional = "traditional" in text
+    has_candid = "candid" in text or "candy" in text
+    if has_traditional and has_candid:
+        return "traditional_candid"
+    if has_candid:
         return "candid"
-    if v == "traditional" or v.startswith("traditional") or "traditional" in v:
+    if has_traditional:
         return "traditional"
-    # Unknown designer label — leave as candid per catalog default for unlabeled packs
     return "candid"
 
 
-def _matches_style_family(style_type: str | None, family: str) -> bool:
-    derived = _derive_style_family(style_type)
-    return (derived or "").lower() == family.strip().lower()
+def _matches_style_family(
+    style_type: str | None,
+    family: str,
+    *,
+    explicit: str | None = None,
+) -> bool:
+    derived = explicit or _derive_style_family(style_type)
+    wanted = _canonical_family(family) or _derive_style_family(family)
+    return (derived or "").lower() == (wanted or "").lower()

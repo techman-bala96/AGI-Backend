@@ -59,6 +59,8 @@ def normalize_slot_brief(raw: dict[str, Any] | None) -> dict[str, Any]:
         "free_text": (str(raw["free_text"]).strip() if raw.get("free_text") else None),
         "raw_layer_name": raw.get("raw_layer_name"),
         "source": raw.get("source") or "atu",
+        "requirement": (str(raw["requirement"]).strip().lower() if raw.get("requirement") else None),
+        "shot_type": (str(raw["shot_type"]).strip().lower() if raw.get("shot_type") else None),
     }
 
 
@@ -147,6 +149,8 @@ def build_slot_instructions(
         "max_faces": brief.get("max_faces"),
         "pose_type": brief.get("pose_type"),
         "required_objects": list(brief.get("required_objects") or []),
+        "requirement": brief.get("requirement"),
+        "shot_type": brief.get("shot_type"),
         "convention_version": "atu-slot-brief-v1",
     }
 
