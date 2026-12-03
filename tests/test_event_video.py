@@ -108,6 +108,22 @@ def test_film_removes_bad_footage_and_keeps_faces(tmp_path: Path):
     assert any(reason in film["removed_reasons"] for reason in ("dark", "blurry", "shaky", "idle"))
     assert film["kept"], "no moment was kept"
     assert any(item["moment"] in {"portrait", "group_photo", "cake_cutting", "couple_portrait"} for item in film["kept"])
+    detect = subprocess.run(
+        ["ffmpeg", "-i", film["path"], "-vf", "blackdetect=d=0.4:pix_th=0.10", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    )
+    black_lines = [line for line in detect.stderr.splitlines() if "black_duration" in line]
+    assert not black_lines, black_lines
+    probe = tmp_path / "mid.jpg"
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", "6", "-i", film["path"], "-frames:v", "1", str(probe)],
+        check=True,
+        capture_output=True,
+    )
+    import numpy as np
+    from PIL import Image
+    assert float(np.asarray(Image.open(probe).convert("L")).mean()) > 40
     assert Path(film["path"]).stat().st_size > 1000
     assert Path(tall["path"]).stat().st_size > 1000
     assert notes and notes[-1][0] == 1.0

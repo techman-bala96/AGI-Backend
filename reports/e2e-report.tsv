@@ -16,5 +16,5 @@ raw_decode	pass	RAW decoded to 32x24
 treatment_applied	pass	sepia changed the placed pixels and left the file untouched
 preview_final_parity	pass	mean absolute difference 0.000
 export_pdf	pass	wrote spread.pdf (2476 bytes). Preview page, not a 300 dpi master
-event_video_from_footage	pass	highlight 6.6s, removed blurry, dark, idle, kept 2 moments
+event_video_from_footage	pass	highlight 6.8s, removed blurry, dark, idle, kept 2 moments
 http_api_postgres	fail	Postgres is not running in this environment, so the HTTP admin upload, publish, and album API were not exercised. The same rules are covered by the service checks above.

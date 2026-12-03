@@ -177,7 +177,7 @@ def _write_bed(path: Path, seconds: float) -> None:
     rate = 44100
     count = int(max(seconds, 1.0) * rate)
     time = np.arange(count) / rate
-    pad = 0.07 * np.sin(2 * np.pi * 196 * time) + 0.04 * np.sin(2 * np.pi * 247 * time)
+    pad = 0.22 * np.sin(2 * np.pi * 196 * time) + 0.12 * np.sin(2 * np.pi * 247 * time)
     kick = np.zeros(count)
     beat = int(_BEAT * rate)
     envelope_n = int(0.12 * rate)
@@ -200,14 +200,19 @@ def _card(path: Path, lines: list[str], size: tuple[int, int], seconds: float = 
     folder.mkdir(parents=True, exist_ok=True)
     frames = max(8, int(seconds * 24))
     for index in range(frames):
-        image = Image.new("RGB", size, (18, 16, 14))
+        image = Image.new("RGB", size, (92, 64, 42))
         draw = ImageDraw.Draw(image)
-        alpha = min(1.0, index / 10)
-        ink = tuple(int(210 * alpha) for _ in range(3))
-        y = height // 2 - 24 * len(lines)
-        for line in lines:
-            draw.text((width * 0.12, y), line, fill=ink)
-            y += 48
+        font_path = "/usr/share/fonts/truetype/macos/Inter-Bold.ttf"
+        title_font = ImageFont.truetype(font_path, max(36, height // 14))
+        body_font = ImageFont.truetype(font_path, max(22, height // 22))
+        alpha = min(1.0, index / 8)
+        ink = tuple(int(250 * alpha) for _ in range(3))
+        y = height // 2 - (height // 10) * len(lines) // 2
+        for number, line in enumerate(lines):
+            font = title_font if number == 0 else body_font
+            box = draw.textbbox((0, 0), line, font=font)
+            draw.text(((width - (box[2] - box[0])) // 2, y), line, fill=ink, font=font)
+            y += (box[3] - box[1]) + height // 28
         image.save(folder / f"{index:04d}.jpg", quality=85)
     subprocess.run(
         ["ffmpeg", "-y", "-framerate", "24", "-i", str(folder / "%04d.jpg"), "-t", str(seconds), "-pix_fmt", "yuv420p", str(path)],
@@ -226,8 +231,13 @@ def _cut(footage: Path, ranges: list[dict], folder: Path, size: tuple[int, int])
         fade = min(0.25, duration / 3)
         completed = subprocess.run(
             [
-                "ffmpeg", "-y", "-i", str(footage), "-ss", f"{item['start']:.3f}", "-t", f"{duration:.3f}",
-                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0.0, duration - fade):.3f}:d={fade:.3f}",
+                "ffmpeg", "-y",
+                "-ss", f"{item['start']:.3f}", "-t", f"{duration:.3f}", "-i", str(footage),
+                "-vf", (
+                    "setpts=PTS-STARTPTS,"
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+                    f"fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0.0, duration - fade):.3f}:d={fade:.3f}"
+                ),
                 "-an", "-pix_fmt", "yuv420p", str(target),
             ],
             capture_output=True,
@@ -242,7 +252,7 @@ def _concat(clips: list[Path], output: Path) -> None:
     listing = output.with_suffix(".txt")
     listing.write_text("".join(f"file '{clip}'\n" for clip in clips), encoding="utf-8")
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(output)],
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(output)],
         check=True,
         capture_output=True,
     )
