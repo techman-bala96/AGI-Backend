@@ -6,10 +6,12 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
-from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments, role_packs
+from .api.v1 import auth, albums, images, registration, event_types, templates, slot_rules, slot_assignments, role_packs, studio
 from .core.config import settings
 from .db.session import Base, engine, AsyncSessionLocal
 from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
@@ -112,6 +114,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["ETag", "x-etag"],
 )
 
 
@@ -138,6 +141,10 @@ app.include_router(registration.router, prefix=f"{settings.API_V1_STR}/registrat
 app.include_router(slot_rules.router, prefix=f"{settings.API_V1_STR}/slot-rules", tags=["slot-rules"])
 app.include_router(slot_assignments.router, prefix=f"{settings.API_V1_STR}/slot-assignments", tags=["slot-assignments"])
 app.include_router(role_packs.router, prefix=f"{settings.API_V1_STR}/role-packs", tags=["role-packs"])
+app.include_router(studio.router, prefix=settings.API_V1_STR, tags=["studio"])
+_drive_dir = Path(__file__).resolve().parent / "static" / "drive"
+_drive_dir.mkdir(parents=True, exist_ok=True)
+app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_drive_dir), name="drive-previews")
 
 
 @app.get("/")

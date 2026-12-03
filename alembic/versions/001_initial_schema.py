@@ -27,8 +27,11 @@ def upgrade() -> None:
     except Exception:
         op.execute(text("ROLLBACK TO SAVEPOINT before_vector_ext"))
     if use_vector:
-        from pgvector.sqlalchemy import Vector
-        vec_512, vec_1280 = Vector(512), Vector(1280)
+        try:
+            from pgvector.sqlalchemy import Vector
+            vec_512, vec_1280 = Vector(512), Vector(1280)
+        except ImportError:
+            vec_512 = vec_1280 = sa.ARRAY(sa.REAL)
     else:
         vec_512 = vec_1280 = sa.ARRAY(sa.REAL)
 

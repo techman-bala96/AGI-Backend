@@ -31,12 +31,26 @@ from ..schemas.album import (
 )
 from ..services.atu_templates import get_template as atu_get_template
 from ..services.export import export_service
+from ..services.catalog_slots import frame_from_atu_slot, norm_orientation, sheet_groups
 from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
 from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
+from .slot_mask import fold_u as _page_fold
+from .story_order import chapter_of
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
 from ..worker import celery_app
+
+
+def _broker_up() -> bool:
+    import socket
+
+    try:
+        sock = socket.create_connection(("127.0.0.1", 6379), 0.3)
+        sock.close()
+        return True
+    except OSError:
+        return False
 
 
 def _progress_message(status: str) -> str:
@@ -78,66 +92,60 @@ class AlbumWorkflowService:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
-        if not payload.template_id.startswith("atu:"):
-            raise HTTPException(status_code=400, detail="Only ATU templates are supported in this flow")
-        atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
-        if not atu_template_id:
-            raise HTTPException(status_code=400, detail="Invalid ATU template id")
-        try:
-            atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
+        if payload.template_id.startswith("drive:"):
+            from .drive_catalog import drive_detail
 
-        canvas_w = float(atu_template.get("canvas_width") or 1)
-        canvas_h = float(atu_template.get("canvas_height") or 1)
-        raw_slots = atu_template.get("slots") or []
-        frames: list[dict] = []
-        for idx, slot in enumerate(raw_slots):
-            bbox = slot.get("bbox") or {}
-            bbox_norm = slot.get("bbox_norm") or {}
-            x_pct = float(bbox_norm.get("x", (float(bbox.get("x", 0)) / canvas_w))) * 100.0
-            y_pct = float(bbox_norm.get("y", (float(bbox.get("y", 0)) / canvas_h))) * 100.0
-            w_pct = float(bbox_norm.get("w", (float(bbox.get("w", 0)) / canvas_w))) * 100.0
-            h_pct = float(bbox_norm.get("h", (float(bbox.get("h", 0)) / canvas_h))) * 100.0
-            instruction_text = slot.get("instruction_text")
-            slot_name = slot.get("slot_name", f"slot_{idx}")
-            raw_brief = slot.get("slot_brief")
-            if isinstance(raw_brief, dict):
-                slot_brief = raw_brief
-            elif raw_brief is None:
-                slot_brief = None
-            else:
-                # Pydantic model dumped oddly
-                slot_brief = getattr(raw_brief, "model_dump", lambda: None)()
-            instructions = build_slot_instructions(
-                instruction_text=instruction_text,
-                slot_brief=slot_brief,
-                slot_name=slot_name,
-            )
-            frames.append(
-                {
-                    "slot_id": slot_name,
-                    "x_pct": x_pct,
-                    "y_pct": y_pct,
-                    "w_pct": w_pct,
-                    "h_pct": h_pct,
-                    "z_index": int(slot.get("z_index", idx)),
-                    "instructions": instructions,
-                }
-            )
+            atu_template = drive_detail(payload.template_id)
+            if not atu_template:
+                raise HTTPException(status_code=404, detail="Drive template not found")
+            atu_template_id = payload.template_id
+        elif payload.template_id.startswith("atu:"):
+            atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
+            if not atu_template_id:
+                raise HTTPException(status_code=400, detail="Invalid ATU template id")
+            try:
+                atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
+        else:
+            raise HTTPException(status_code=400, detail="Unknown template id")
 
+        canvas_w = float(atu_template.get("canvas_width") or 1) or 1
+        canvas_h = float(atu_template.get("canvas_height") or 1) or 1
+        groups = sheet_groups(atu_template)
+        sheet_defs: list[tuple[int, list[dict]]] = []
+        for sheet_index, raw_slots, _meta in groups:
+            frames = [
+                frame_from_atu_slot(slot, canvas_w, canvas_h, idx)
+                for idx, slot in enumerate(raw_slots)
+                if isinstance(slot, dict)
+            ]
+            sheet_defs.append((sheet_index, frames))
+        if not sheet_defs:
+            raise HTTPException(status_code=400, detail="Template has no sheets or slots")
+
+        await self._replace_album_sheets(album_id)
+
+        if atu_template.get("orientation"):
+            album.orientation = norm_orientation(atu_template.get("orientation"))
+        if atu_template.get("sheet_size"):
+            album.album_size = atu_template.get("sheet_size")
+        album.sheet_count = len(sheet_defs)
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,
             sheet_size=album.album_size,
-            min_sheets=1,
-            max_sheets=999,
+            min_sheets=len(sheet_defs),
+            max_sheets=len(sheet_defs),
             preview_image_url=atu_template.get("preview_url"),
             template_json={
                 "source": "ATU",
                 "atu_template_id": atu_template_id,
                 "style_tags": [atu_template.get("style_type")] if atu_template.get("style_type") else [],
-                "sheets": [{"sheet_index": 0, "frames": frames}],
+                "sheet_count": len(sheet_defs),
+                "sheets": [
+                    {"sheet_index": idx, "frames": frames} for idx, frames in sheet_defs
+                ],
             },
             version="psd-blueprint-v1",
             is_public=True,
@@ -145,32 +153,23 @@ class AlbumWorkflowService:
         )
         await self._templates.add_template(template)
         await self._templates.flush()
-        await self._templates.add_template_sheet(
-            TemplateSheet(
-                template_id=template.id,
-                sheet_index=0,
-                layout_json={"frames": frames},
+        for order, (sheet_index, frames) in enumerate(sheet_defs):
+            layout = {
+                "frames": frames,
+                "sheet_index": sheet_index,
+                "preview_url": atu_template.get("preview_url"),
+            }
+            await self._templates.add_template_sheet(
+                TemplateSheet(template_id=template.id, sheet_index=sheet_index, layout_json=layout)
             )
-        )
-        album.template_id = template.id
-        album.status = "CONFIGURING_TEMPLATE_SELECTED"
-        template_sheets = await self._templates.list_sheets_ordered(template.id)
-        if not template_sheets:
-            raise HTTPException(status_code=400, detail="Template has no sheet definitions")
-        for i in range(album.sheet_count):
-            ts = template_sheets[i % len(template_sheets)]
-            sheet = Sheet(album_id=album_id, order=i, layout_json=ts.layout_json)
+            sheet = Sheet(album_id=album_id, order=order, layout_json=layout)
             await self._sheets_slots.add_sheet(sheet)
             await self._sheets_slots.flush()
-            fr = (ts.layout_json or {}).get("frames", []) if isinstance(ts.layout_json, dict) else []
-            if not fr and isinstance(ts.layout_json, list):
-                fr = ts.layout_json
-            for j, frame in enumerate(fr):
-                slot_id_str = frame.get("slot_id", f"slot_{j}")
+            for j, frame in enumerate(frames):
                 instructions = frame.get("instructions") or {}
                 slot = Slot(
                     sheet_id=sheet.id,
-                    slot_id_in_layout=slot_id_str,
+                    slot_id_in_layout=frame.get("slot_id", f"slot_{j}"),
                     x_pct=float(frame.get("x_pct", 0)),
                     y_pct=float(frame.get("y_pct", 0)),
                     width_pct=float(frame.get("w_pct", frame.get("width_pct", 100))),
@@ -180,24 +179,54 @@ class AlbumWorkflowService:
                 )
                 await self._sheets_slots.add_slot(slot)
                 await self._sheets_slots.flush()
-                # Seed SlotRule from ATU slot_brief (roles resolved later after Faces step)
                 fields = rule_fields_from_instructions(instructions)
-                rule = SlotRule(
-                    slot_id=slot.id,
-                    must_include_roles=fields["must_include_roles"] or None,
-                    must_exclude_roles=fields["must_exclude_roles"] or None,
-                    min_faces=fields["min_faces"],
-                    max_faces=fields["max_faces"],
-                    pose_type=fields["pose_type"],
-                    required_objects=fields["required_objects"] or None,
-                    scene_type=instructions.get("scene_type"),
-                    chapter=instructions.get("chapter"),
-                    priority=j,
-                    min_quality_score=0.12,
+                self._session.add(
+                    SlotRule(
+                        slot_id=slot.id,
+                        must_include_roles=fields["must_include_roles"] or None,
+                        must_exclude_roles=fields["must_exclude_roles"] or None,
+                        min_faces=fields["min_faces"],
+                        max_faces=fields["max_faces"],
+                        pose_type=fields["pose_type"],
+                        required_objects=fields["required_objects"] or None,
+                        scene_type=instructions.get("scene_type"),
+                        chapter=instructions.get("chapter"),
+                        priority=j,
+                        min_quality_score=0.12,
+                    )
                 )
-                self._session.add(rule)
+        album.template_id = template.id
+        album.status = "CONFIGURING_TEMPLATE_SELECTED"
         await self._albums.commit()
-        return {"message": "Template selected", "album_id": album_id, "template_id": template.id}
+        return {
+            "message": "Template selected",
+            "album_id": album_id,
+            "template_id": template.id,
+            "sheet_count": len(sheet_defs),
+            "slot_count": sum(len(frames) for _, frames in sheet_defs),
+        }
+
+    async def _replace_album_sheets(self, album_id: int) -> None:
+        """Drop previous spreads so selecting another catalog template replaces them."""
+        from sqlalchemy import delete, select
+
+        sheet_ids = list(
+            (
+                await self._session.execute(select(Sheet.id).where(Sheet.album_id == album_id))
+            ).scalars()
+        )
+        if not sheet_ids:
+            return
+        slot_ids = list(
+            (
+                await self._session.execute(select(Slot.id).where(Slot.sheet_id.in_(sheet_ids)))
+            ).scalars()
+        )
+        if slot_ids:
+            await self._session.execute(delete(SlotRule).where(SlotRule.slot_id.in_(slot_ids)))
+            await self._session.execute(delete(Slot).where(Slot.id.in_(slot_ids)))
+        await self._session.execute(delete(Sheet).where(Sheet.id.in_(sheet_ids)))
+        await self._session.flush()
 
     async def create_identity(
         self,
@@ -408,17 +437,377 @@ class AlbumWorkflowService:
         }
         await self._albums.commit()
 
-    async def trigger_auto_fill(self, album_id: int) -> None:
+    async def _needs_for_album(self, album_id: int, by_role: dict, idents: list) -> tuple[list, dict]:
+        from .fill_assign import SlotIn
+
+        needs = []
+        slot_by_key = {}
+        sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
+        order = 0
+        for sheet in sheets:
+            for slot in await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id):
+                if slot.status == "MANUAL_OVERRIDE" and slot.image_id:
+                    order += 1
+                    continue
+                ins = slot.instructions or {}
+                rule = (
+                    await self._session.execute(select(SlotRule).where(SlotRule.slot_id == slot.id))
+                ).scalar_one_or_none()
+                required: set[str] = {str(i) for i in ((rule.must_include if rule else None) or [])}
+                roles = set(ins.get("must_include_roles") or [])
+                if rule and rule.must_include_roles:
+                    roles |= set(rule.must_include_roles)
+                for role in roles:
+                    for ident in by_role.get(role, []):
+                        required.add(str(ident.id))
+                names = {
+                    str(ident.id): (decrypt_pii(ident.label) or ident.role_key or f"Person {ident.id}")
+                    for ident in idents
+                }
+                min_c = int(ins.get("min_faces") or 0)
+                max_c = int(ins.get("max_faces") if ins.get("max_faces") is not None else 99)
+                if rule and rule.min_faces:
+                    min_c = max(min_c, int(rule.min_faces))
+                if rule and rule.max_faces:
+                    max_c = int(rule.max_faces)
+                width = float(slot.width_pct or 10)
+                height = float(slot.height_pct or 10) or 1
+                needs.append(
+                    SlotIn(
+                        id=str(slot.id),
+                        required=required,
+                        names=names,
+                        roles=roles,
+                        min_count=min_c,
+                        max_count=max_c,
+                        aspect=(width / height) * (28 / 15),
+                        optional=bool(ins.get("optional")),
+                        shot_type=str(ins.get("shot_type") or ins.get("scene_type") or ""),
+                        mask=ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
+                        chapter=str(ins.get("chapter") or ""),
+                        content=str(ins.get("content_type") or ("detail" if ins.get("shot_type") == "detail" else "people")),
+                        fold_u=_page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
+                        order=order,
+                        x_pct=float(slot.x_pct or 0),
+                        y_pct=float(slot.y_pct or 0),
+                        w_pct=float(slot.width_pct or 0),
+                        h_pct=float(slot.height_pct or 0),
+                        compound_group=str(ins.get("compound_group") or ""),
+                        compound_fill=str(ins.get("compound_fill") or ""),
+                        compound_op=str(ins.get("compound_op") or "add"),
+                    )
+                )
+                slot_by_key[str(slot.id)] = slot
+                order += 1
+        return needs, slot_by_key
+
+    async def _switch_to_full_cover(self, album_id: int, by_role: dict, names: dict, photos: list) -> str | None:
+        """Move to a Drive sheet whose every hole passes the 3-stage gate, when the current one cannot."""
+        from .drive_catalog import drive_detail, drive_templates
+        from .fill_assign import SlotIn, assign
+
+        album = await self._albums.get_by_id(album_id)
+        if not album or not album.template_id:
+            return None
+        template = await self._session.get(Template, album.template_id)
+        current_id = ((template.template_json or {}) if template else {}).get("atu_template_id")
+        usable = [p for p in photos if not p.culled and not p.corrupt]
+
+        def cover(template_id: str) -> tuple[int, int, float]:
+            detail = drive_detail(template_id)
+            if not detail:
+                return 0, 0, 0.0
+            needs = []
+            area = 0.0
+            for order, slot in enumerate(detail.get("slots") or []):
+                brief = slot.get("slot_brief") or {}
+                roles = set(brief.get("must_include_roles") or [])
+                required = set()
+                for role in roles:
+                    for ident in by_role.get(role, []):
+                        required.add(str(ident.id))
+                norm = slot.get("bbox_norm") or {}
+                width = float(norm.get("w") or 0.1) * 100
+                height = float(norm.get("h") or 0.1) * 100 or 1
+                area += width * height
+                needs.append(
+                    SlotIn(
+                        id=f"plan-{order}",
+                        required=required,
+                        names=names,
+                        roles=roles,
+                        min_count=int(brief.get("min_faces") or 0),
+                        max_count=int(brief.get("max_faces") if brief.get("max_faces") is not None else 99),
+                        aspect=(width / height) * (28 / 15),
+                        shot_type=str(brief.get("scene_type") or ""),
+                        mask=slot.get("mask") if isinstance(slot.get("mask"), dict) else None,
+                        order=order,
+                    )
+                )
+            placed = assign(needs, usable)
+            exact = sum(1 for row in placed if row.photo_id and row.match == "exact")
+            return exact, len(needs), area
+
+        best: tuple[tuple[int, float], str] | None = None
+        for item in drive_templates():
+            exact, total, area = cover(item.id)
+            if total and exact == total:
+                rank = (exact, area)
+                if best is None or rank > best[0]:
+                    best = (rank, item.id)
+        if best is None:
+            return None
+        if current_id:
+            exact, total, _area = cover(current_id)
+            if total and exact == total:
+                return None
+        if best[1] == current_id:
+            return None
+        await self.select_atu_template(album_id, SelectTemplateRequest(template_id=best[1]))
+        return best[1]
+
+    async def trigger_auto_fill(self, album_id: int) -> str:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
         album.status = "AUTO_FILL_RUNNING"
         await self._albums.commit()
-        celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+        if _broker_up():
+            try:
+                celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+                return "Auto-fill queued"
+            except Exception:
+                pass
+        note = await self._fill_slots_in_order(album_id)
+        album.status = "AUTO_FILLED"
+        await self._albums.commit()
+        return note
+
+    async def _fill_slots_in_order(self, album_id: int) -> str:
+        """Assign each usable photo to at most one hole. Exact people match, else a flagged partial."""
+        from sqlalchemy import select
+
+        from ..models.models import Image
+        from .fill_assign import PhotoIn, SlotIn, assign, crop_containing, fuse_compound_groups, protected_box
+        from .photo_assess import assess_bytes, group_duplicates
+
+        images = list(
+            (await self._session.execute(select(Image).where(Image.album_id == album_id).order_by(Image.id))).scalars()
+        )
+        if not images:
+            return "No photos uploaded."
+        records = []
+        for img in images:
+            meta = dict(img.technical_metadata or {})
+            if not meta.get("phash") and img.storage_path and storage_service.exists(img.storage_path):
+                try:
+                    report = assess_bytes(storage_service.get_bytes(img.storage_path), filename=img.filename or "")
+                except Exception:
+                    report = {"reject": True, "reasons": ["Could not read this file."], "quality": 0, "phash": None}
+                meta.update({k: v for k, v in report.items() if k != "face_boxes"})
+                meta["face_boxes"] = report.get("face_boxes") or []
+                img.technical_metadata = meta
+                img.quality_score = float(report.get("quality") or 0)
+                img.width = report.get("width") or img.width
+                img.height = report.get("height") or img.height
+                img.cull_status = "rejected" if report.get("reject") else "active"
+            records.append(
+                {
+                    "id": img.id,
+                    "phash": (img.technical_metadata or {}).get("phash"),
+                    "quality": img.quality_score or 0,
+                    "reject": img.cull_status == "rejected",
+                    "reasons": list((img.technical_metadata or {}).get("reasons") or []),
+                }
+            )
+        group_duplicates(records)
+        grouped = {row["id"]: row for row in records}
+        for img in images:
+            row = grouped.get(img.id) or {}
+            if row.get("cull") == "culled":
+                img.cull_status = "culled"
+                meta = dict(img.technical_metadata or {})
+                meta["reasons"] = row.get("reasons") or meta.get("reasons") or []
+                meta["duplicate_of"] = row.get("duplicate_of")
+                img.technical_metadata = meta
+
+        idents = list(
+            (await self._session.execute(select(IdentityRegistration).where(IdentityRegistration.album_id == album_id))).scalars()
+        )
+        by_role: dict[str, list[IdentityRegistration]] = {}
+        for ident in idents:
+            if ident.role_key:
+                by_role.setdefault(ident.role_key, []).append(ident)
+
+        def people_in(img: Image) -> set[str]:
+            meta = img.technical_metadata or {}
+            tagged = {str(i) for i in (meta.get("identity_ids") or [])}
+            if tagged:
+                return tagged
+            import re
+
+            stem = (img.filename or "").rsplit(".", 1)[0].lower().replace("-", "_").replace(" ", "_")
+            keys = sorted({(ident.role_key or "").lower() for ident in idents if ident.role_key}, key=len, reverse=True)
+            claimed: list[str] = []
+            found = set()
+            for key in keys:
+                if not re.search(rf"(^|_){re.escape(key)}($|_)", stem):
+                    continue
+                if any(key != longer and key in longer for longer in claimed):
+                    continue
+                claimed.append(key)
+                for ident in idents:
+                    if (ident.role_key or "").lower() == key:
+                        found.add(str(ident.id))
+            return found
+
+        sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
+        slot_rows = []
+        locked: set[int] = set()
+        for sheet in sheets:
+            for slot in await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id):
+                slot_rows.append(slot)
+                if slot.status == "MANUAL_OVERRIDE" and slot.image_id:
+                    locked.add(slot.image_id)
+
+        needs: list[SlotIn] = []
+        slot_by_key: dict[str, Slot] = {}
+        for order, slot in enumerate(slot_rows):
+            if slot.id and slot.image_id in locked and slot.status == "MANUAL_OVERRIDE":
+                continue
+            ins = slot.instructions or {}
+            rule = (
+                await self._session.execute(select(SlotRule).where(SlotRule.slot_id == slot.id))
+            ).scalar_one_or_none()
+            required: set[str] = {str(i) for i in ((rule.must_include if rule else None) or [])}
+            roles = set(ins.get("must_include_roles") or [])
+            if rule and rule.must_include_roles:
+                roles |= set(rule.must_include_roles)
+            for role in roles:
+                for ident in by_role.get(role, []):
+                    required.add(str(ident.id))
+            names = {}
+            for ident in idents:
+                label = decrypt_pii(ident.label) or ident.role_key or f"Person {ident.id}"
+                names[str(ident.id)] = label
+            min_c = int(ins.get("min_faces") or 0)
+            max_c = int(ins.get("max_faces") if ins.get("max_faces") is not None else 99)
+            if rule and rule.min_faces:
+                min_c = max(min_c, int(rule.min_faces))
+            if rule and rule.max_faces:
+                max_c = int(rule.max_faces)
+            width = float(slot.width_pct or 10)
+            height = float(slot.height_pct or 10) or 1
+            aspect = (width / height) * (28 / 15)
+            needs.append(
+                SlotIn(
+                    id=str(slot.id),
+                    required=required,
+                    names=names,
+                    roles=roles,
+                    min_count=min_c,
+                    max_count=max_c,
+                    aspect=aspect,
+                    optional=bool(ins.get("optional")),
+                    shot_type=str(ins.get("shot_type") or ins.get("scene_type") or ""),
+                    mask=ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
+                    chapter=str(ins.get("chapter") or ""),
+                    content=str(ins.get("content_type") or ("detail" if ins.get("shot_type") == "detail" else "people")),
+                    fold_u=_page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
+                    order=order,
+                    x_pct=float(slot.x_pct or 0),
+                    y_pct=float(slot.y_pct or 0),
+                    w_pct=width,
+                    h_pct=float(slot.height_pct or 0),
+                    compound_group=str(ins.get("compound_group") or ""),
+                    compound_fill=str(ins.get("compound_fill") or ""),
+                    compound_op=str(ins.get("compound_op") or "add"),
+                )
+            )
+            slot_by_key[str(slot.id)] = slot
+
+        photos = []
+        for img in images:
+            if img.id in locked:
+                continue
+            meta = img.technical_metadata or {}
+            boxes = [tuple(b) for b in (meta.get("face_boxes") or []) if isinstance(b, (list, tuple)) and len(b) == 4]
+            photos.append(
+                PhotoIn(
+                    id=str(img.id),
+                    people=people_in(img),
+                    face_boxes=boxes,
+                    width=int(img.width or meta.get("width") or 1),
+                    height=int(img.height or meta.get("height") or 1),
+                    quality=float(img.quality_score or 0),
+                    culled=img.cull_status in ("culled", "rejected"),
+                    low_res=bool(meta.get("low_res")),
+                    eyes_closed=bool(meta.get("eyes_closed")),
+                    shot_type="group" if len(boxes) >= 3 else "couple" if len(boxes) == 2 else "portrait" if boxes else "detail",
+                    chapter=chapter_of(img.filename),
+                    taken_at=str(meta.get("taken_at") or ""),
+                )
+            )
+        names = {
+            str(ident.id): (decrypt_pii(ident.label) or ident.role_key or f"Person {ident.id}")
+            for ident in idents
+        }
+        switched = await self._switch_to_full_cover(album_id, by_role, names, photos)
+        if switched:
+            needs, slot_by_key = await self._needs_for_album(album_id, by_role, idents)
+        needs, compound_members = fuse_compound_groups(needs)
+        placements = assign(needs, photos)
+        note = ""
+        for place in placements:
+            slot = slot_by_key.get(place.slot_id)
+            if not slot:
+                continue
+            ins = dict(slot.instructions or {})
+            ins["fill"] = {"match": place.match, "missing": place.missing, "warning": place.warning}
+            need = next((n for n in needs if n.id == place.slot_id), None)
+            if need and need.compound_group:
+                ins["mask"] = need.mask
+                slot.x_pct, slot.y_pct = need.x_pct, need.y_pct
+                slot.width_pct, slot.height_pct = need.w_pct, need.h_pct
+                for member_id in compound_members.get(place.slot_id, []):
+                    member = slot_by_key.get(member_id)
+                    if member:
+                        member.image_id = None
+                        member.status = "HIDDEN"
+            slot.instructions = ins
+            if place.photo_id:
+                slot.image_id = int(place.photo_id)
+                slot.status = "PARTIAL" if place.match == "partial" else "AUTO_FILLED"
+                img = next(i for i in images if str(i.id) == place.photo_id)
+                meta = img.technical_metadata or {}
+                boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
+                need = next(n for n in needs if n.id == place.slot_id)
+                points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
+                parts = (need.mask or {}).get("parts") if isinstance(need.mask, dict) else None
+                if (points or parts) and boxes:
+                    from .fill_assign import mask_safe_crop
+
+                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
+                else:
+                    box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
+                    crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
+                if crop:
+                    x, y, w, h = crop
+                    slot.crop_data = {
+                        "x": round(x / img.width * 100, 3),
+                        "y": round(y / img.height * 100, 3),
+                        "width": round(w / img.width * 100, 3),
+                        "height": round(h / img.height * 100, 3),
+                    }
+            else:
+                slot.image_id = None
+                slot.status = "HIDDEN" if place.match == "hidden" else "EMPTY"
+            if place.warning and "smaller template" in place.warning:
+                note = place.warning
+        await self._session.commit()
+        return note or "Auto-fill finished. Each photo is used once."
 
     async def trigger_render(self, album_id: int) -> int:
-        from datetime import datetime
-
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
@@ -428,13 +817,22 @@ class AlbumWorkflowService:
         await self._render_jobs.refresh(job)
         album.status = "RENDER_RUNNING"
         await self._albums.commit()
-        celery_app.send_task("render_album_task", args=[album_id, job.id], queue="render")
+        if _broker_up():
+            try:
+                celery_app.send_task("render_album_task", args=[album_id, job.id], queue="render")
+                return job.id
+            except Exception:
+                pass
+        import asyncio
+        from .studio_jobs import render_album_pdf
+
+        asyncio.create_task(render_album_pdf(album_id, job.id))
         return job.id
 
     async def list_render_jobs(self, album_id: int) -> list[RenderJob]:
         return await self._render_jobs.list_by_album_desc(album_id)
 
-    async def dashboard_in_progress(self) -> list[DashboardAlbumSummary]:
+    async def dashboard_in_progress(self, user_id: int) -> list[DashboardAlbumSummary]:
         # AUTO_FILLED must appear here: it is post-fill but pre-READY, so
         # omitting it drops albums from the dashboard after generate.
         statuses = (
@@ -447,7 +845,7 @@ class AlbumWorkflowService:
             "QUEUED",
             "PROCESSING",
         )
-        albums = await self._albums.list_by_statuses(statuses)
+        albums = await self._albums.list_by_statuses(statuses, user_id)
         return [
             DashboardAlbumSummary(
                 id=a.id,
@@ -461,8 +859,8 @@ class AlbumWorkflowService:
             for a in albums
         ]
 
-    async def dashboard_completed(self) -> list[DashboardAlbumSummary]:
-        albums = await self._albums.list_by_status("READY")
+    async def dashboard_completed(self, user_id: int) -> list[DashboardAlbumSummary]:
+        albums = await self._albums.list_by_status("READY", user_id)
         out: list[DashboardAlbumSummary] = []
         for a in albums:
             job = await self._render_jobs.latest_completed_for_album(a.id)
@@ -480,8 +878,8 @@ class AlbumWorkflowService:
             )
         return out
 
-    async def dashboard_failed(self) -> list[DashboardAlbumSummary]:
-        albums = await self._albums.list_by_status("FAILED")
+    async def dashboard_failed(self, user_id: int) -> list[DashboardAlbumSummary]:
+        albums = await self._albums.list_by_status("FAILED", user_id)
         return [
             DashboardAlbumSummary(
                 id=a.id,

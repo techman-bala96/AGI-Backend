@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from ...api.deps import CurrentUserOptional, get_album_crud_service, get_album_workflow_service
+from ...api.deps import CurrentUser, CurrentUserOptional, get_album_crud_service, get_album_workflow_service
 from ...core.pii_encryption import decrypt_pii
 from ...schemas.album import (
     AlbumCreate,
@@ -76,6 +76,8 @@ async def get_available_templates(
     resolution_dpi: Optional[int] = Query(default=None, description="Print resolution dpi"),
     bit_depth: Optional[int] = Query(default=None, description="Color bit depth 8|16|32"),
     color_mode: Optional[str] = Query(default=None, description="Color mode e.g. RGB"),
+    orientation: Optional[str] = Query(default=None, description="LANDSCAPE | PORTRAIT"),
+    include_slots: bool = Query(default=True, description="Attach per-slot catalog content"),
     service: AlbumCrudService = Depends(get_album_crud_service),
 ):
     try:
@@ -84,9 +86,11 @@ async def get_available_templates(
             style_family=style_family,
             style_type=style_type,
             sheet_size=sheet_size,
+            orientation=orientation,
             resolution_dpi=resolution_dpi,
             bit_depth=bit_depth,
             color_mode=color_mode,
+            include_slots=include_slots,
         )
     except AlbumNotFoundError:
         raise HTTPException(status_code=404, detail="Album not found") from None
@@ -276,8 +280,8 @@ async def trigger_auto_fill(
     album_id: int,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    await svc.trigger_auto_fill(album_id)
-    return {"message": "Auto-fill started", "album_id": album_id}
+    note = await svc.trigger_auto_fill(album_id)
+    return {"message": note or "Auto-fill finished", "album_id": album_id}
 
 
 @router.post("/{album_id}/render")
@@ -311,23 +315,26 @@ async def list_render_jobs(
 
 @router.get("/dashboard/in-progress", response_model=list[DashboardAlbumSummary])
 async def dashboard_in_progress(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_in_progress()
+    return await svc.dashboard_in_progress(current_user.id)
 
 
 @router.get("/dashboard/completed", response_model=list[DashboardAlbumSummary])
 async def dashboard_completed(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_completed()
+    return await svc.dashboard_completed(current_user.id)
 
 
 @router.get("/dashboard/failed", response_model=list[DashboardAlbumSummary])
 async def dashboard_failed(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_failed()
+    return await svc.dashboard_failed(current_user.id)
 
 
 @router.post("/{album_id}/export")

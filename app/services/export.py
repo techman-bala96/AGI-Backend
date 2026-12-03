@@ -2,8 +2,12 @@
 Render & Export: 16-bit pipeline, 300 DPI TIFF/PDF, S3 output.
 Uses Slot x_pct, width_pct, etc.; album.background_config, album.album_size (inches); Wand 16-bit.
 """
-from wand.image import Image as WandImage
-from wand.color import Color
+try:
+    from wand.image import Image as WandImage
+    from wand.color import Color
+except ImportError:  # ImageMagick is optional; the studio PDF path does not need it
+    WandImage = None  # type: ignore
+    Color = None  # type: ignore
 from ..repositories.export_repository import ExportRepository, SqlAlchemyExportRepository
 from .storage import storage_service
 from .color_icc import apply_icc_to_tiff_blob

@@ -69,11 +69,6 @@ class TemplateCatalogService:
         content_type = "image/png" if suffix == ".png" else "image/jpeg"
         prefix = f"templates/imports/{uuid.uuid4().hex}"
         key = f"{prefix}/composite{suffix}"
-        storage_service.s3.put_object(
-            Bucket=storage_service.bucket_name,
-            Key=key,
-            Body=body,
-            ContentType=content_type,
-        )
+        storage_service.put_bytes(body, key, content_type)
         composite_url = storage_service.get_presigned_url(key, expires_in=3600)
         return {"composite_key": key, "composite_url": composite_url, "frames": []}

@@ -6,8 +6,18 @@ import asyncio
 from ..models.models import Album
 from ..repositories.album_repository import AlbumRepository
 from ..repositories.event_type_repository import EventTypeRepository
-from ..schemas.album import AlbumCreate, AlbumUpdate, AvailableTemplateResponse
+from ..schemas.album import AlbumCreate, AlbumUpdate, AvailableTemplateResponse, CatalogSlotContent
+from .atu_templates import get_template as atu_get_template
 from .atu_templates import list_templates as atu_list_templates
+from .catalog_slots import (
+    compact_slot,
+    look_bucket,
+    norm_orientation,
+    sheet_groups,
+    style_matches_look,
+    template_style,
+)
+from .drive_catalog import atu_size_is_real, drive_for_filters
 
 
 class AlbumNotFoundError(Exception):
@@ -73,10 +83,18 @@ class AlbumCrudService:
         style_family: str | None = None,
         style_type: str | None = None,
         sheet_size: str | None = None,
+        orientation: str | None = None,
         resolution_dpi: int | None = None,
         bit_depth: int | None = None,
         color_mode: str | None = None,
+        include_slots: bool = True,
     ) -> list[AvailableTemplateResponse]:
+        """List the live ATU catalog for this album's event.
+
+        Page sizes and slot content come from whatever the catalog returns.
+        Look is applied here because ATU matches style_type exactly, while the
+        studio look is Traditional / Candid / both.
+        """
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise AlbumNotFoundError()
@@ -84,31 +102,49 @@ class AlbumCrudService:
         if not event:
             raise EventTypeNotFoundError()
 
-        effective_sheet_size = sheet_size or album.album_size
-        # Prefer explicit style_type; style_family is filtered in-process (ATU exact-matches style_type).
-        atu_style = style_type if style_type and not style_family else None
+        wanted = norm_orientation(orientation or album.orientation)
+        # Only an explicit size filter is sent. Omitting it lets the UI discover
+        # which sizes the catalog actually has for this event and orientation.
+        explicit_size = sheet_size or None
+        look = style_family or album.style_family
 
         try:
             templates = await asyncio.to_thread(
                 atu_list_templates,
                 event_type=event.name,
-                orientation=album.orientation,
-                sheet_size=effective_sheet_size,
-                style_type=atu_style,
+                orientation=wanted,
+                sheet_size=explicit_size,
+                style_type=style_type,
                 resolution_dpi=resolution_dpi,
                 bit_depth=bit_depth,
                 color_mode=color_mode,
             )
-        except Exception as exc:
-            raise AtuIntegrationError(str(exc)) from exc
+            if not templates:
+                broader = await asyncio.to_thread(
+                    atu_list_templates,
+                    event_type=event.name,
+                    orientation=None,
+                    sheet_size=explicit_size,
+                    style_type=style_type,
+                )
+                templates = [
+                    t for t in broader if norm_orientation(t.get("orientation")) == wanted
+                ]
+        except Exception:
+            # ATU is optional until the 50-library is deployed. The Drive pack still serves.
+            templates = []
 
-        out: list[AvailableTemplateResponse] = []
+        templates = [t for t in templates if atu_size_is_real(t.get("sheet_size"))]
+
+        recognizable = any(look_bucket(template_style(t)) != "other" for t in templates)
+        filtered: list[dict] = []
         for t in templates:
-            raw_style = t.get("style_type")
-            family = _derive_style_family(raw_style)
-            if style_family and not _matches_style_family(raw_style, style_family):
+            style = template_style(t)
+            if look and recognizable and not style_matches_look(style, look):
                 continue
-            # Soft-filter dpi / bit when ATU (or future fields) include them
+            if look and not recognizable and not style_matches_look(style, look):
+                # Catalog has not tagged looks yet — keep every real template.
+                pass
             t_dpi = t.get("resolution_dpi")
             t_bit = t.get("bit_depth")
             t_mode = t.get("color_mode")
@@ -118,44 +154,68 @@ class AlbumCrudService:
                 continue
             if color_mode and t_mode and str(t_mode).upper() != str(color_mode).upper():
                 continue
+            filtered.append(t)
+
+        details: list[dict] = [{} for _ in filtered]
+        if include_slots and filtered:
+            async def _one(index: int, raw_id: str) -> None:
+                try:
+                    details[index] = await asyncio.to_thread(atu_get_template, raw_id)
+                except Exception:
+                    details[index] = {}
+
+            await asyncio.gather(
+                *[_one(i, str(t.get("id"))) for i, t in enumerate(filtered)]
+            )
+
+        out: list[AvailableTemplateResponse] = []
+        for t, detail in zip(filtered, details):
+            style = template_style(t)
+            family = look_bucket(style)
+            canvas_w = float((detail or t).get("canvas_width") or 0)
+            canvas_h = float((detail or t).get("canvas_height") or 0)
+            raw_slots = []
+            if detail:
+                for group_index, slots, _sh in sheet_groups(detail):
+                    for slot in slots:
+                        if isinstance(slot, dict):
+                            slot = {**slot}
+                            brief = slot.get("slot_brief")
+                            if isinstance(brief, dict) and brief.get("sheet_index") is None:
+                                brief = {**brief, "sheet_index": group_index}
+                                slot["slot_brief"] = brief
+                            raw_slots.append(slot)
+            compact = [
+                CatalogSlotContent(**compact_slot(slot, canvas_w, canvas_h, i))
+                for i, slot in enumerate(raw_slots)
+            ]
+            sheet_count = None
+            if detail:
+                sheet_count = detail.get("sheet_count") or (
+                    len(detail.get("sheets") or []) or None
+                )
             out.append(
                 AvailableTemplateResponse(
                     id=f"atu:{t.get('id')}",
                     preview_image_url=t.get("preview_url"),
-                    min_sheets=1,
-                    max_sheets=999,
-                    orientation=t.get("orientation", album.orientation),
+                    min_sheets=int(sheet_count or 1),
+                    max_sheets=int(sheet_count or 1),
+                    orientation=norm_orientation(t.get("orientation") or wanted),
                     version="psd-blueprint-v1",
-                    style_tags=[raw_style] if raw_style else None,
-                    style_family=family,
-                    sheet_size=t.get("sheet_size") or effective_sheet_size,
-                    resolution_dpi=int(t_dpi) if t_dpi is not None else None,
-                    bit_depth=int(t_bit) if t_bit is not None else None,
-                    color_mode=t_mode,
+                    style_tags=[style] if style else None,
+                    style_family=family if family != "other" else style,
+                    style_type=style,
+                    event_type=t.get("event_type") or event.name,
+                    sheet_size=t.get("sheet_size"),
+                    resolution_dpi=int(t["resolution_dpi"]) if t.get("resolution_dpi") is not None else None,
+                    bit_depth=int(t["bit_depth"]) if t.get("bit_depth") is not None else None,
+                    color_mode=t.get("color_mode"),
+                    sheet_count=int(sheet_count) if sheet_count else None,
+                    canvas_width=int(canvas_w) if canvas_w else None,
+                    canvas_height=int(canvas_h) if canvas_h else None,
+                    slots=compact,
                 )
             )
-        return out
-
-
-def _derive_style_family(style_type: str | None) -> str | None:
-    """Map ATU style_type → traditional | candid. Unlabeled packs default to candid."""
-    if not style_type or not str(style_type).strip():
-        return "candid"
-    v = str(style_type).strip().lower()
-    if (
-        v == "candid"
-        or v.startswith("candid")
-        or " candid" in f" {v}"
-        or v == "candy"
-        or v.startswith("candy")
-    ):
-        return "candid"
-    if v == "traditional" or v.startswith("traditional") or "traditional" in v:
-        return "traditional"
-    # Unknown designer label — leave as candid per catalog default for unlabeled packs
-    return "candid"
-
-
-def _matches_style_family(style_type: str | None, family: str) -> bool:
-    derived = _derive_style_family(style_type)
-    return (derived or "").lower() == family.strip().lower()
+        if out:
+            return out
+        return drive_for_filters(orientation=wanted, sheet_size=explicit_size, look=look)

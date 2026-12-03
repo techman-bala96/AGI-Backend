@@ -44,8 +44,9 @@ class SlotAssignmentService:
                 preview_url = None
                 if sl.image_id:
                     img = await self._images.get_by_id(sl.image_id)
-                    if img and getattr(img, "preview_url", None):
-                        preview_url = storage_service.get_presigned_url(img.preview_url, expires_in=3600)
+                    if img:
+                        key = img.preview_url or img.storage_path
+                        preview_url = storage_service.playback_url(key)
                 slot_list.append(self._slot_response(sl, preview_url))
             out.append(
                 SheetResponse(
@@ -69,6 +70,30 @@ class SlotAssignmentService:
         sl = await self._sheets_slots.get_slot_by_id(slot_id)
         if not sl:
             raise HTTPException(status_code=404, detail="Slot not found")
+        if payload.image_id is not None:
+            img = await self._images.get_by_id(payload.image_id)
+            if not img:
+                raise HTTPException(status_code=404, detail="Image not found")
+            from .fill_assign import guard_swap
+
+            sheets = await self._sheets_slots.list_sheets_for_album_ordered(img.album_id)
+            taken: dict[str, str | None] = {}
+            other_row = None
+            for sheet in sheets:
+                for other in await self._sheets_slots.list_slots_for_sheet_ordered(sheet.id):
+                    taken[str(other.id)] = str(other.image_id) if other.image_id else None
+                    if other.image_id == img.id and other.id != sl.id:
+                        other_row = other
+            action, other_id = guard_swap(taken, str(sl.id), str(img.id), allow_swap=bool(payload.swap))
+            if action == "block":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"This photo is already in another hole. Swap the two holes instead of using it twice.",
+                )
+            if action == "swap" and other_row is not None:
+                other_row.image_id, sl.image_id = sl.image_id, other_row.image_id
+            else:
+                sl.image_id = img.id
         if payload.edit_params is not None:
             sl.edit_params = {**(sl.edit_params or {}), **payload.edit_params}
         if payload.crop_data is not None:
@@ -77,7 +102,7 @@ class SlotAssignmentService:
             sl.rotation = payload.rotation
         if payload.filter_data is not None:
             sl.filter_data = payload.filter_data
-        sl.status = "MANUAL_OVERRIDE"
+        sl.status = "MANUAL_OVERRIDE" if sl.image_id else sl.status
         await self._sheets_slots.commit()
         await self._sheets_slots.refresh(sl)
         return self._slot_response(sl)
