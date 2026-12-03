@@ -146,10 +146,10 @@ def drive_templates() -> list[AvailableTemplateResponse]:
             "15x28-1_10.png",
             "1 (10).psd",
             [
-                _slot("S1", 0, 0, 46, 100, ["primary"], 2, "Left page, full bleed."),
-                _slot("S2", 52, 16, 32, 20, ["family"], 2, "Right stack, top."),
-                _slot("S3", 52, 38, 32, 20, ["family"], 2, "Right stack, middle."),
-                _slot("S4", 52, 60, 32, 22, ["family"], 2, "Right stack, bottom."),
+                _slot("S1", 0, 0, 50, 100, ["bride", "groom"], 2, "Bride and groom, full left page.", "couple"),
+                _slot("S2", 52.3, 18.7, 26.6, 25.5, ["bride_mother", "bride_father"], 2, "Bride's parents, top right.", "family"),
+                _slot("S3", 52.3, 44.2, 26.6, 25.0, ["bride"], 1, "Bride, middle right.", "portrait"),
+                _slot("S4", 52.3, 69.2, 26.6, 24.6, ["groom"], 1, "Groom, lower right.", "portrait"),
             ],
         ),
     ]

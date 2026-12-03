@@ -195,4 +195,7 @@ def group_duplicates(records: list[dict[str, Any]], *, max_distance: int = 8) ->
         for other in group[1:]:
             other["duplicate_of"] = keeper.get("id")
             other["cull"] = "culled"
-            other.setdefault("reasons", []).append("Near-duplicate of a sharper frame")
+            reasons = other.setdefault("reasons", [])
+            note = "Near-duplicate of a sharper frame"
+            if note not in reasons:
+                reasons.append(note)

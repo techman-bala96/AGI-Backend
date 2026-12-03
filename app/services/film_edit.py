@@ -38,7 +38,7 @@ def sample_clip(path: Path, work: Path, step: float = 0.4) -> list[dict]:
         motion = 0.0
         if prev is not None:
             motion = sum(abs(a - b) for a, b in zip(small, prev)) / len(small)
-        if motion < 0.8:
+        if motion < 0.35:
             still += step
         else:
             still = 0.0
@@ -47,14 +47,19 @@ def sample_clip(path: Path, work: Path, step: float = 0.4) -> list[dict]:
             reasons.append("dark")
         elif brightness > 245:
             reasons.append("blank")
-        if sharp < 80:
-            reasons.append("blurry")
-        if motion > 28:
+        if motion > 90:
             reasons.append("shaky")
-        if motion < 0.8 or still >= 1.2:
+        if still >= 2.4:
             reasons.append("idle")
         rows.append({"t": round(index * step, 3), "brightness": brightness, "sharp": sharp, "motion": motion, "bad": reasons})
         prev = small
+    if rows:
+        ordered = sorted(row["sharp"] for row in rows)
+        median = ordered[len(ordered) // 2]
+        for row in rows:
+            if row["sharp"] < 40 or row["sharp"] < median * 0.35:
+                if "blurry" not in row["bad"]:
+                    row["bad"].append("blurry")
     return rows
 
 
@@ -79,7 +84,7 @@ def keep_ranges(rows: list[dict], duration: float, step: float = 0.4) -> list[tu
             merged[-1] = (merged[-1][0], b)
         else:
             merged.append((a, b))
-    return merged or ([(0.0, min(duration, 2.0))] if duration else [])
+    return merged
 
 
 TEMPLATES = {
@@ -111,7 +116,7 @@ def render_title(brief: dict, photo: Path | None, dest: Path, event: str) -> Non
     portrait = Image.open(photo).convert("RGB") if photo and photo.is_file() else None
     title = (brief.get("event_name") or brief.get("main_persons") or "This event").strip()
     mains = (brief.get("main_persons") or "").strip()
-    if mains.lower() == title.lower():
+    if mains and (mains.lower() == title.lower() or mains.lower() in title.lower() or title.lower() in mains.lower()):
         mains = ""
     when = (brief.get("date") or "").strip()
     lines = [
