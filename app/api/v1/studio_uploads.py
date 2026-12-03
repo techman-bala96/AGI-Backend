@@ -11,7 +11,7 @@ import os
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -125,3 +125,35 @@ async def complete_multipart(album_id: int, upload_id: str, body: MultipartCompl
     meta["status"] = "COMPLETED"
     _meta_path(upload_id).write_text(json.dumps(meta), encoding="utf-8")
     return {"key": key, "size_bytes": len(data), "kind": meta.get("kind") or "photo"}
+
+
+@router.post("/albums/{album_id}/faces/detect")
+async def detect_upload(album_id: int, file: UploadFile = File(...)) -> dict:
+    """Find faces in one registration photo. Boxes are fractions of the photo size."""
+    import cv2
+    import numpy as np
+
+    from ...services.ai.yunet_faces import detect_faces
+
+    data = await file.read()
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise HTTPException(status_code=400, detail="This file is not a photo the studio can read. Use a JPG or PNG.")
+    height, width = image.shape[:2]
+    faces = []
+    for face in detect_faces(image):
+        x, y, w, h = face["bbox"]
+        faces.append({"x": max(0.0, x / width), "y": max(0.0, y / height), "width": w / width, "height": h / height, "score": face.get("score")})
+    ext = (file.filename or "photo.jpg").rsplit(".", 1)[-1].lower() or "jpg"
+    key = storage_service.key_raw_upload(album_id, uuid.uuid4().hex, ext)
+    storage_service.save_local(data, key)
+    return {"faces": faces, "key": key}
+
+
+@router.put("/local-objects/{object_key:path}")
+async def put_local_object(object_key: str, request: Request) -> Response:
+    """Local stand-in for a presigned object PUT when no object store runs."""
+    if ".." in object_key:
+        raise HTTPException(status_code=400, detail="Bad key")
+    storage_service.save_local(await request.body(), object_key)
+    return Response(status_code=200)

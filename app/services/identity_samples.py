@@ -21,8 +21,12 @@ async def finalize_identity_from_sample_keys(
     embeddings_list = []
     for key in sample_keys:
         try:
-            resp = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=key)
-            data = resp["Body"].read()
+            local = storage_service.local_path(key)
+            if local is not None:
+                data = local.read_bytes()
+            else:
+                resp = storage_service.s3.get_object(Bucket=storage_service.bucket_name, Key=key)
+                data = resp["Body"].read()
             nparr = np.frombuffer(data, np.uint8)
             img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
             if img is None:

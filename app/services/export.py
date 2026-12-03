@@ -198,10 +198,7 @@ class ExportService:
                     if not db_img:
                         continue
                     try:
-                        response = storage_service.s3.get_object(
-                            Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                        )
-                        img_data = response["Body"].read()
+                        img_data = storage_service.read_bytes(db_img.storage_path)
                     except Exception:
                         continue
                     try:
@@ -269,10 +266,7 @@ class ExportService:
                             if not db_img:
                                 continue
                             try:
-                                response = storage_service.s3.get_object(
-                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                                )
-                                img_data = response["Body"].read()
+                                img_data = storage_service.read_bytes(db_img.storage_path)
                                 with WandImage(blob=img_data) as img:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
@@ -300,10 +294,7 @@ class ExportService:
                             if not db_img:
                                 continue
                             try:
-                                resp = storage_service.s3.get_object(
-                                    Bucket=storage_service.bucket_name, Key=db_img.storage_path
-                                )
-                                with WandImage(blob=resp["Body"].read()) as img:
+                                with WandImage(blob=storage_service.read_bytes(db_img.storage_path)) as img:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
                                 continue

@@ -40,6 +40,12 @@ class StorageService:
         path.write_bytes(data)
         return object_key
 
+    def read_bytes(self, object_key: str) -> bytes:
+        local = self.local_path(object_key)
+        if local is not None:
+            return local.read_bytes()
+        return self.s3.get_object(Bucket=self.bucket_name, Key=object_key)["Body"].read()
+
     def local_path(self, object_key: str) -> Path | None:
         path = LOCAL_ROOT / object_key
         return path if path.is_file() else None
@@ -69,6 +75,10 @@ class StorageService:
         )
 
     def get_presigned_upload_url(self, object_key: str, content_type: str = "image/jpeg", expires_in: int = 3600):
+        import os
+        if os.environ.get("STORAGE_BACKEND", "").lower() == "local":
+            base = os.environ.get("PUBLIC_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
+            return f"{base}/api/v1/local-objects/{object_key}"
         return self.s3.generate_presigned_url(
             'put_object',
             Params={

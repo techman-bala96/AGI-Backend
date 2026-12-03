@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from typing import Any
 
@@ -30,6 +31,7 @@ from ..schemas.album import (
     SelectTemplateRequest,
 )
 from ..services.atu_templates import get_template as atu_get_template
+from ..services.album_plan import library_cell, library_index, spread_order
 from ..services.export import export_service
 from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
@@ -74,22 +76,8 @@ class AlbumWorkflowService:
         self._export_repo = export_repo
         self._session = session
 
-    async def select_atu_template(self, album_id: int, payload: SelectTemplateRequest) -> dict[str, Any]:
-        album = await self._albums.get_by_id(album_id)
-        if not album:
-            raise HTTPException(status_code=404, detail="Album not found")
-        if payload.template_id.startswith("set:"):
-            return await self._select_admin_set(album, payload.template_id.split("set:", 1)[1].strip())
-        if not payload.template_id.startswith("atu:"):
-            raise HTTPException(status_code=400, detail="Template id must be atu:<id> or set:<id>")
-        atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
-        if not atu_template_id:
-            raise HTTPException(status_code=400, detail="Invalid ATU template id")
-        try:
-            atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
-
+    @staticmethod
+    def _frames_from_atu(atu_template: dict) -> list[dict]:
         canvas_w = float(atu_template.get("canvas_width") or 1)
         canvas_h = float(atu_template.get("canvas_height") or 1)
         raw_slots = atu_template.get("slots") or []
@@ -127,7 +115,54 @@ class AlbumWorkflowService:
                     "instructions": instructions,
                 }
             )
+        return frames
 
+    async def select_atu_template(self, album_id: int, payload: SelectTemplateRequest) -> dict[str, Any]:
+        album = await self._albums.get_by_id(album_id)
+        if not album:
+            raise HTTPException(status_code=404, detail="Album not found")
+        if payload.template_id.startswith("set:"):
+            return await self._select_admin_set(album, payload.template_id.split("set:", 1)[1].strip())
+        if not payload.template_id.startswith("atu:"):
+            raise HTTPException(status_code=400, detail="Template id must be atu:<id> or set:<id>")
+        atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
+        if not atu_template_id:
+            raise HTTPException(status_code=400, detail="Invalid ATU template id")
+        try:
+            atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
+
+        frames = self._frames_from_atu(atu_template)
+        sheets_json = [{"sheet_index": 0, "frames": frames}]
+        library = library_cell(atu_template)
+        if library:
+            from ..services.atu_templates import list_templates as atu_list_templates
+            try:
+                cell_templates = await asyncio.to_thread(
+                    atu_list_templates,
+                    event_type=atu_template.get("event_type"),
+                    orientation=album.orientation,
+                    sheet_size=library["size"],
+                    style_family=atu_template.get("style_family"),
+                )
+                by_index = {}
+                for item in cell_templates:
+                    m = re.search(r"spread (\d+)", str(item.get("style_type") or ""))
+                    if m:
+                        by_index[int(m.group(1))] = item["id"]
+                order = spread_order(library_index(atu_template), list(by_index), len(by_index))
+                album.sheet_count = len(order)
+                details = []
+                for ix in order:
+                    detail = atu_template if by_index.get(ix) == atu_template_id else await asyncio.to_thread(atu_get_template, by_index[ix])
+                    details.append((ix, detail))
+                sheets_json = [
+                    {"sheet_index": k, "engine_index": ix, "frames": self._frames_from_atu(detail)}
+                    for k, (ix, detail) in enumerate(details)
+                ]
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Failed to build the spread plan: {exc}") from exc
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,
@@ -139,7 +174,8 @@ class AlbumWorkflowService:
                 "source": "ATU",
                 "atu_template_id": atu_template_id,
                 "style_tags": [atu_template.get("style_type")] if atu_template.get("style_type") else [],
-                "sheets": [{"sheet_index": 0, "frames": frames}],
+                "sheets": sheets_json,
+                **({"library": library} if library else {}),
             },
             version="psd-blueprint-v1",
             is_public=True,
@@ -147,13 +183,14 @@ class AlbumWorkflowService:
         )
         await self._templates.add_template(template)
         await self._templates.flush()
-        await self._templates.add_template_sheet(
-            TemplateSheet(
-                template_id=template.id,
-                sheet_index=0,
-                layout_json={"frames": frames},
+        for sj in sheets_json:
+            await self._templates.add_template_sheet(
+                TemplateSheet(
+                    template_id=template.id,
+                    sheet_index=sj["sheet_index"],
+                    layout_json={"frames": sj["frames"], **({"engine_index": sj["engine_index"]} if "engine_index" in sj else {})},
+                )
             )
-        )
         album.template_id = template.id
         album.status = "CONFIGURING_TEMPLATE_SELECTED"
         template_sheets = await self._templates.list_sheets_ordered(template.id)

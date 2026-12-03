@@ -50,7 +50,7 @@ class SqlAlchemySlotMatchingRepository:
             .where(Image.album_id == album_id, Image.status.in_(["ANALYZED", "UPLOADED"]))
             .options(
                 defer(Image.scene_embedding),
-                selectinload(Image.faces).options(defer(Face.embedding)),
+                selectinload(Image.faces),
                 selectinload(Image.objects),
             )
         )
