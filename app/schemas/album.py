@@ -148,6 +148,7 @@ class SlotResponse(SlotBase):
         from_attributes = True
 
 class SlotAssignmentUpdate(BaseModel):
+    image_id: Optional[int] = None
     edit_params: Optional[Dict] = None
     crop_data: Optional[Dict] = None
     rotation: Optional[float] = None
@@ -222,6 +223,8 @@ class ImageResponse(BaseModel):
     quality_score: float = 0.0
     width: Optional[int] = None
     height: Optional[int] = None
+    cull_status: Optional[str] = None
+    technical_metadata: Optional[dict] = None
     class Config:
         from_attributes = True
 

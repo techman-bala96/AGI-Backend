@@ -6,9 +6,9 @@ from typing import Protocol, runtime_checkable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
-from ..models.models import IdentityRegistration, Image, Sheet, Slot, SlotRule
+from ..models.models import Face, IdentityRegistration, Image, Sheet, Slot, SlotRule
 
 
 @dataclass
@@ -31,7 +31,9 @@ class SqlAlchemySlotMatchingRepository:
 
     async def load_context(self, album_id: int) -> SlotMatchingContext:
         ident_result = await self._session.execute(
-            select(IdentityRegistration).where(IdentityRegistration.album_id == album_id)
+            select(IdentityRegistration)
+            .options(defer(IdentityRegistration.face_embeddings_avg))
+            .where(IdentityRegistration.album_id == album_id)
         )
         identities = list(ident_result.scalars().all())
 
@@ -45,8 +47,12 @@ class SqlAlchemySlotMatchingRepository:
 
         img_query = (
             select(Image)
-            .where(Image.album_id == album_id, Image.status == "ANALYZED")
-            .options(selectinload(Image.faces), selectinload(Image.objects))
+            .where(Image.album_id == album_id, Image.status.in_(["ANALYZED", "UPLOADED"]))
+            .options(
+                defer(Image.scene_embedding),
+                selectinload(Image.faces).options(defer(Face.embedding)),
+                selectinload(Image.objects),
+            )
         )
         images = list((await self._session.execute(img_query)).scalars().all())
 

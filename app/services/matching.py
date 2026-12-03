@@ -296,8 +296,12 @@ class SlotMatchingService:
 
         identity_embeddings = {}
         for ident in identities:
-            if ident.face_embeddings_avg is not None:
-                identity_embeddings[ident.id] = np.array(ident.face_embeddings_avg)
+            try:
+                average = ident.face_embeddings_avg
+            except Exception:
+                average = None
+            if average is not None:
+                identity_embeddings[ident.id] = np.array(average)
 
         # Sync role keys → identity IDs onto rules before scoring (persist for briefing UI)
         for slot in slots:

@@ -44,7 +44,9 @@ class SlotAssignmentService:
                 preview_url = None
                 if sl.image_id:
                     img = await self._images.get_by_id(sl.image_id)
-                    if img and getattr(img, "preview_url", None):
+                    if img and storage_service.local_path(img.storage_path or ""):
+                        preview_url = f"/api/v1/images/local/{img.id}"
+                    elif img and getattr(img, "preview_url", None):
                         preview_url = storage_service.get_presigned_url(img.preview_url, expires_in=3600)
                 slot_list.append(self._slot_response(sl, preview_url))
             out.append(
@@ -69,6 +71,8 @@ class SlotAssignmentService:
         sl = await self._sheets_slots.get_slot_by_id(slot_id)
         if not sl:
             raise HTTPException(status_code=404, detail="Slot not found")
+        if payload.image_id is not None:
+            sl.image_id = payload.image_id
         if payload.edit_params is not None:
             sl.edit_params = {**(sl.edit_params or {}), **payload.edit_params}
         if payload.crop_data is not None:

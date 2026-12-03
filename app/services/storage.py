@@ -1,7 +1,12 @@
+import logging
+from pathlib import Path
+
 import boto3
 from botocore.client import Config
+
 from ..core.config import settings
-import logging
+
+LOCAL_ROOT = Path(__file__).resolve().parents[2] / "storage" / "local-objects"
 
 logger = logging.getLogger(__name__)
 
@@ -22,17 +27,34 @@ class StorageService:
     def _ensure_bucket_exists(self):
         try:
             self.s3.head_bucket(Bucket=self.bucket_name)
-            
         except Exception:
-            logger.info(f"Creating bucket {self.bucket_name}")
-            self.s3.create_bucket(Bucket=self.bucket_name)
+            try:
+                logger.info(f"Creating bucket {self.bucket_name}")
+                self.s3.create_bucket(Bucket=self.bucket_name)
+            except Exception:
+                logger.warning("Object storage is not reachable; template files stay on local disk")
+
+    def save_local(self, data: bytes, object_key: str) -> str:
+        path = LOCAL_ROOT / object_key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return object_key
+
+    def local_path(self, object_key: str) -> Path | None:
+        path = LOCAL_ROOT / object_key
+        return path if path.is_file() else None
 
     def upload_file(self, file_data, object_key: str, content_type: str = None):
+        import io
+        payload = file_data.read() if hasattr(file_data, "read") else bytes(file_data)
         extra_args = {}
         if content_type:
-            extra_args['ContentType'] = content_type
-        self.s3.upload_fileobj(file_data, self.bucket_name, object_key, ExtraArgs=extra_args)
-        return f"{self.bucket_name}/{object_key}"
+            extra_args["ContentType"] = content_type
+        try:
+            self.s3.upload_fileobj(io.BytesIO(payload), self.bucket_name, object_key, ExtraArgs=extra_args)
+            return f"{self.bucket_name}/{object_key}"
+        except Exception:
+            return self.save_local(payload, object_key)
 
     def upload_bytes(self, data: bytes, object_key: str, content_type: str = "image/webp"):
         import io

@@ -1,9 +1,11 @@
 """Images API — delegates to ImageAlbumService."""
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from ...api.deps import get_image_album_service
 from ...schemas.album import ImageMetadataCreate, ImageResponse, PresignedUploadResponse
 from ...services.image_album_service import ImageAlbumService
+from ...services.storage import storage_service
 
 router = APIRouter()
 
@@ -29,6 +31,20 @@ async def register_uploaded_image(
     svc: ImageAlbumService = Depends(get_image_album_service),
 ):
     return await svc.register_image(album_id, payload)
+
+
+@router.get("/local/{image_id}")
+async def local_image(
+    image_id: int,
+    svc: ImageAlbumService = Depends(get_image_album_service),
+):
+    image = await svc._images.get_by_id(image_id)
+    if image is None or not image.storage_path:
+        raise HTTPException(status_code=404, detail="Image not found")
+    path = storage_service.local_path(image.storage_path)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Image file not found")
+    return FileResponse(path)
 
 
 @router.get("/{album_id}/images", response_model=list[ImageResponse])

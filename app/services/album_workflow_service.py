@@ -538,7 +538,27 @@ class AlbumWorkflowService:
                     await self._select_admin_set(album, str(chosen.id))
         album.status = "AUTO_FILL_RUNNING"
         await self._albums.commit()
-        celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+        try:
+            celery_app.send_task("auto_fill_album", args=[album_id], queue="auto-fill")
+        except Exception:
+            from fastapi import HTTPException
+
+            from ..worker import _auto_fill_async
+
+            try:
+                await _auto_fill_async(album_id)
+            except Exception:
+                failed = await self._albums.get_by_id(album_id)
+                if failed:
+                    failed.status = "FAILED"
+                    config = dict(failed.background_config or {})
+                    config["quality_gate"] = {
+                        "passed": False,
+                        "problems": ["Auto-fill could not place every photo. The spreads stay editable."],
+                    }
+                    failed.background_config = config
+                    await self._albums.commit()
+                raise HTTPException(status_code=500, detail="Auto-fill could not place every photo. The spreads stay editable.")
 
     async def trigger_render(self, album_id: int) -> int:
         from datetime import datetime

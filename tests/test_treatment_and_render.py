@@ -62,6 +62,25 @@ def test_placement_stores_ops_and_does_not_change_the_source():
     assert rendered.getpixel((4, 4)) != source.getpixel((4, 4))
 
 
+def test_preview_matches_full_render_for_sharpen_and_blur():
+    source = Image.new("RGB", (1800, 900), (20, 20, 20))
+    for x in range(0, 1800, 12):
+        for y in range(0, 900, 12):
+            source.putpixel((x, y), (240, 180, 40))
+    ops = [
+        {"scope": "photo", "op": "sharpen", "params": {"amount": 1.4, "radius": 2}},
+        {"scope": "photo", "op": "blur", "params": {"radius": 2.5}},
+        {"scope": "photo", "op": "exposure", "params": {"stops": 0.3}},
+    ]
+    preview, preview_problems = apply_ops(source, ops, target="preview")
+    full, full_problems = apply_ops(source, ops, target="full")
+    full.thumbnail(preview.size, Image.Resampling.LANCZOS)
+    difference = np.abs(np.asarray(preview).astype(int) - np.asarray(full).astype(int))
+    assert preview_problems == [] and full_problems == []
+    assert int(difference.max()) == 0
+    assert preview.size == full.size
+
+
 def test_preview_and_full_color_treatment_match_after_downscale():
     source = _image()
     ops, _ = treatment_to_ops(["sepia"])

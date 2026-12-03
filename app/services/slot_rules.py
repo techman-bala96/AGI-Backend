@@ -214,7 +214,7 @@ def sentences_for(
             problems.append(f"{where} has requirement '{requirement}'. Use Required or Optional.")
         if requirement == "required" and not rules.get("roles") and not rules.get("subject_tags"):
             problems.append(f"{where} is required but does not say which people or subjects it must show.")
-        for role in list(rules.get("roles") or []) + list(rules.get("exclude") or []):
+        for role in list(rules.get("roles") or []) + list(rules.get("optional_roles") or []) + list(rules.get("exclude") or []):
             if known_roles and role not in known_roles:
                 problems.append(f"{where} asks for the role '{role}', which is not in this event's face registry.")
         for tag in rules.get("subject_tags") or []:
@@ -226,8 +226,9 @@ def sentences_for(
         if op not in COMPOUND_OPS:
             problems.append(f"{where} has compound op '{op}'. Use none, union, or subtract.")
         shot = rules.get("shot_type")
-        if shot not in (None, *SHOT_TYPES):
-            problems.append(f"{where} has shot type '{shot}'. Use portrait, candid, ritual, or detail.")
+        known_shots = set(_taxonomy_shot_types())
+        if shot not in (None, *known_shots):
+            problems.append(f"{where} has shot type '{shot}'. Pick a shot type from this event's list.")
         if rules.get("shot_type") == "detail" and not rules.get("subject_tags"):
             problems.append(f"{where} is a detail shot but has no subject tag, so a whole object cannot be checked.")
         if rules.get("crosses_fold") and not view["auto"].get("geometry_crosses_fold"):

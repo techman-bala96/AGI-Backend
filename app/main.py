@@ -19,8 +19,10 @@ from .api.v1 import (
     role_packs,
     slot_assignments,
     edits,
+    film_bridge,
     render,
     slot_rules,
+    studio_uploads,
     template_sets,
     templates,
 )
@@ -146,6 +148,8 @@ async def handle_missing_table(request, exc: ProgrammingError):
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
 app.include_router(albums.router, prefix=f"{settings.API_V1_STR}/albums", tags=["albums"])
 app.include_router(edits.router, prefix=f"{settings.API_V1_STR}/albums", tags=["edits"])
+app.include_router(studio_uploads.router, prefix=settings.API_V1_STR, tags=["uploads"])
+app.include_router(film_bridge.router, prefix=settings.API_V1_STR, tags=["film"])
 app.include_router(render.router, prefix=f"{settings.API_V1_STR}/render", tags=["render"])
 app.include_router(event_types.router, prefix=f"{settings.API_V1_STR}/event-types", tags=["event-types"])
 app.include_router(templates.router, prefix=f"{settings.API_V1_STR}/templates", tags=["templates"])

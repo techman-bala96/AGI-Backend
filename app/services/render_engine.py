@@ -40,12 +40,9 @@ BACKGROUND_OPS = {"color", "gradient", "texture", "image", "blur", "opacity"}
 
 def apply_ops(image: Image.Image, ops: list[dict], *, target: str = "full") -> tuple[Image.Image, list[str]]:
     source = image.copy()
-    working = image
-    if target == "preview":
-        working = working.copy()
-        working.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-    else:
-        working = working.copy()
+    # Ops run on the original pixels for both targets. Preview is that result
+    # scaled down, so blur and sharpen match the print file.
+    working = image.copy()
     problems: list[str] = []
     page = Image.new("RGB", working.size, (255, 255, 255))
     photo = working.convert("RGB")
@@ -68,6 +65,8 @@ def apply_ops(image: Image.Image, ops: list[dict], *, target: str = "full") -> t
     page.paste(photo, (0, 0))
     if image.tobytes() != source.tobytes():
         problems.append("The renderer wrote on the original image.")
+    if target == "preview":
+        page.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     return page, problems
 
 
