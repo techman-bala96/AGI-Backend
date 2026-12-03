@@ -100,10 +100,10 @@ def protected_box(width: int, height: int, faces: list[tuple[float, float, float
         return None
     x0, y0, x1, y1 = width, height, 0.0, 0.0
     for x, y, w, h in faces:
-        x0 = min(x0, x - 0.45 * w)
-        y0 = min(y0, y - 0.55 * h)
-        x1 = max(x1, x + w + 0.45 * w)
-        y1 = max(y1, y + h + 1.6 * h)
+        x0 = min(x0, x - 0.28 * w)
+        y0 = min(y0, y - 0.4 * h)
+        x1 = max(x1, x + w + 0.28 * w)
+        y1 = max(y1, y + h + 0.35 * h)
     x0 = max(0.0, x0)
     y0 = max(0.0, y0)
     x1 = min(float(width), x1)
@@ -276,7 +276,7 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             scored = _score(slot, photo)
             row_detail.append(scored)
             if scored is None:
-                row_cost.append(1e9)
+                row_cost.append(400.0)
             else:
                 row_cost.append(-scored[0])
         # Leaving a required hole empty is worse than a weak positive score.
@@ -302,7 +302,9 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             continue
         used.add(photo_i)
         scored = detail[i][photo_i]
-        assert scored is not None
+        if scored is None:
+            placements.append(Placement(slot.id, None, "empty", [], "No remaining photo can fit this hole.", 0))
+            continue
         score, kind, missing = scored
         photo = usable[photo_i]
         bits = []

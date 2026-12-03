@@ -56,6 +56,8 @@ class TimelineBody(BaseModel):
     songs: list[dict[str, Any]] = []
     volumes: dict[str, Any] = {}
     markers: list[dict[str, Any]] = []
+    brief: dict[str, Any] = {}
+    music_id: str | None = None
 
 
 def _media(row, kind: str) -> dict:
@@ -290,7 +292,10 @@ async def delete_song(album_id: int, song_id: int, db: AsyncSession = Depends(ge
 async def get_film(album_id: int, db: AsyncSession = Depends(get_db)):
     await _album(db, album_id)
     row = (await db.execute(select(FilmEdit).where(FilmEdit.album_id == album_id))).scalar_one_or_none()
-    return row.timeline_json if row and row.timeline_json else {"clips": [], "songs": [], "volumes": {}, "markers": []}
+    base = {"clips": [], "songs": [], "volumes": {}, "markers": [], "brief": {}, "music_id": None}
+    if row and row.timeline_json:
+        base.update(row.timeline_json)
+    return base
 
 
 @router.put("/albums/{album_id}/film")
@@ -298,6 +303,72 @@ async def put_film(album_id: int, body: TimelineBody, db: AsyncSession = Depends
     await _album(db, album_id)
     row = (await db.execute(select(FilmEdit).where(FilmEdit.album_id == album_id))).scalar_one_or_none()
     payload = body.model_dump()
+    if row:
+        row.timeline_json = payload
+    else:
+        row = FilmEdit(album_id=album_id, timeline_json=payload)
+        db.add(row)
+    await db.commit()
+    return payload
+
+
+@router.get("/music")
+async def list_music(event: str = ""):
+    from ...services.music_library import tracks
+
+    rows = tracks(event or None)
+    return [
+        {"id": row["id"], "title": row["title"], "events": row["events"], "license": row["license"], "source": row["source"]}
+        for row in rows
+    ]
+
+
+@router.post("/albums/{album_id}/film/auto")
+async def auto_film(album_id: int, db: AsyncSession = Depends(get_db)):
+    """Cut dark, blank, blurry, shaky and idle parts, then lay the event's music bed."""
+    from pathlib import Path
+
+    from ...models.models import EventType
+    from ...services.film_edit import keep_ranges, sample_clip
+    from ...services.music_library import track_for
+
+    album = await _album(db, album_id)
+    event = await db.get(EventType, album.event_type_id) if album.event_type_id else None
+    slug = (event.slug if event and event.slug else "wedding").replace("_", "-")
+    footage = list(
+        (await db.execute(select(FootageClip).where(FootageClip.album_id == album_id).order_by(FootageClip.id))).scalars()
+    )
+    if not footage:
+        raise HTTPException(status_code=400, detail="Upload footage before auto-edit.")
+    work = Path("/tmp") / f"agi-auto-{album_id}"
+    work.mkdir(parents=True, exist_ok=True)
+    clips: list[dict] = []
+    order = 0
+    notes: list[str] = []
+    for row in footage:
+        if not storage_service.exists(row.storage_path):
+            continue
+        samples = sample_clip(storage_service._path(row.storage_path), work / str(row.id))
+        duration = float(row.duration_sec or (samples[-1]["t"] + 0.4 if samples else 0))
+        kept = keep_ranges(samples, duration)
+        dropped = [s["bad"][0] for s in samples if s["bad"]]
+        if dropped:
+            notes.append(f"{row.filename}: cut {', '.join(sorted(set(dropped)))}")
+        for start, end in kept:
+            clips.append({"footage_id": row.id, "in_sec": start, "out_sec": round(end, 2), "order": order})
+            order += 1
+    row = (await db.execute(select(FilmEdit).where(FilmEdit.album_id == album_id))).scalar_one_or_none()
+    current = dict(row.timeline_json or {}) if row else {}
+    music = current.get("music_id") or (track_for(slug) or {}).get("id")
+    payload = {
+        "clips": clips,
+        "songs": current.get("songs") or [],
+        "volumes": current.get("volumes") or {"song": -10, "live": -14, "ducking": "auto"},
+        "markers": current.get("markers") or [],
+        "brief": {**(current.get("brief") or {}), "event_slug": slug},
+        "music_id": music,
+        "auto_notes": notes,
+    }
     if row:
         row.timeline_json = payload
     else:

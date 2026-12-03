@@ -62,7 +62,7 @@ def judge(metrics: dict[str, Any]) -> dict[str, Any]:
     elif exposure > 235:
         reasons.append("Overexposed")
         reject = True
-    if faces and eye is not None and float(eye) < 0.35:
+    if faces and eye is not None and float(eye) < 0.12:
         reasons.append("Eyes closed or blinking")
         reject = True
     if small:

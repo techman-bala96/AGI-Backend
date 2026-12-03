@@ -513,12 +513,21 @@ class AlbumWorkflowService:
             tagged = {str(i) for i in (meta.get("identity_ids") or [])}
             if tagged:
                 return tagged
-            stem = (img.filename or "").lower().replace("-", "_").replace(" ", "_")
+            import re
+
+            stem = (img.filename or "").rsplit(".", 1)[0].lower().replace("-", "_").replace(" ", "_")
+            keys = sorted({(ident.role_key or "").lower() for ident in idents if ident.role_key}, key=len, reverse=True)
+            claimed: list[str] = []
             found = set()
-            for ident in idents:
-                key = (ident.role_key or "").lower()
-                if key and key in stem:
-                    found.add(str(ident.id))
+            for key in keys:
+                if not re.search(rf"(^|_){re.escape(key)}($|_)", stem):
+                    continue
+                if any(key != longer and key in longer for longer in claimed):
+                    continue
+                claimed.append(key)
+                for ident in idents:
+                    if (ident.role_key or "").lower() == key:
+                        found.add(str(ident.id))
             return found
 
         sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)

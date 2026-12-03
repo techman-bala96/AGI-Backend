@@ -130,7 +130,7 @@ def test_culled_duplicates_are_not_reused():
 
 def test_blurry_and_closed_eye_are_rejected_by_judge():
     blur = judge({"sharpness": 5, "exposure": 120, "eye_open": 0.9, "face_count": 1})
-    shut = judge({"sharpness": 200, "exposure": 120, "eye_open": 0.1, "face_count": 1})
+    shut = judge({"sharpness": 200, "exposure": 120, "eye_open": 0.05, "face_count": 1})
     assert blur["reject"] and "Blurry" in blur["reasons"]
     assert shut["reject"] and any("Eyes" in r for r in shut["reasons"])
 
@@ -181,7 +181,7 @@ def test_group_that_cannot_fit_the_aspect_is_skipped():
     group = _p("group", ["bride", "groom", "groom_father"], width=800, height=300, face_boxes=faces, shot_type="group")
     other = _p("solo", ["bride"], width=1000, height=1600, face_boxes=[(300, 200, 300, 300)])
     slots = [
-        _s("tall", ["bride", "groom", "groom_father"], aspect=0.3, max_count=3, min_count=3, order=0),
+        _s("tall", ["bride", "groom", "groom_father"], aspect=0.12, max_count=3, min_count=3, order=0),
         _s("port", ["bride"], aspect=0.7, order=1),
     ]
     got = by_id(assign(slots, [group, other]))

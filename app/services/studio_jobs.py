@@ -195,7 +195,19 @@ async def render_film(album_id: int, job_id: int) -> None:
             clips.sort(key=lambda c: int(c.get("order") or 0))
             if not clips:
                 raise RuntimeError("Add at least one footage clip to the timeline before rendering.")
+            from .film_edit import render_title, slide_together
+            from .music_library import track_by_id
+
             segments: list[Path] = []
+            brief = timeline.get("brief") or {}
+            if brief:
+                photo = None
+                key = brief.get("photo_key")
+                if key and storage_service.exists(key):
+                    photo = storage_service._path(key)
+                title = work / "title.mp4"
+                render_title(brief, photo, title, str(brief.get("event_slug") or "wedding"))
+                segments.append(title)
             for i, clip in enumerate(clips):
                 row = await session.get(FootageClip, int(clip["footage_id"]))
                 if not row or not storage_service.exists(row.storage_path):
@@ -207,28 +219,45 @@ async def render_film(album_id: int, job_id: int) -> None:
                 cmd = ["ffmpeg", "-y", "-ss", str(start)]
                 if end is not None and float(end) > start:
                     cmd += ["-to", str(end)]
-                cmd += ["-i", str(src), "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg)]
+                cmd += [
+                    "-i", str(src), "-an",
+                    "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25",
+                    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(seg),
+                ]
                 _run(cmd)
                 segments.append(seg)
-                job.progress = 0.1 + 0.5 * ((i + 1) / len(clips))
+                job.progress = 0.1 + 0.4 * ((i + 1) / len(clips))
                 await session.commit()
-            concat = work / "concat.txt"
-            concat.write_text("".join(f"file '{p}'\n" for p in segments))
             video_only = work / "video.mp4"
-            _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(video_only)])
+            slide_together(segments, video_only)
             songs = list(timeline.get("songs") or [])
+            library = track_by_id(str(timeline.get("music_id") or "")) if timeline.get("music_id") else None
             out = work / "film.mp4"
+            if library and Path(library["file"]).is_file() and not songs:
+                songs = [{"path": library["file"], "start_sec": 0, "volume_db": -10}]
             if songs:
+                probed = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(video_only)],
+                    capture_output=True, text=True,
+                )
+                film_dur = max(1.0, float(probed.stdout.strip() or "4"))
+                fade_out = max(0.3, film_dur - 1.1)
                 inputs = ["-i", str(video_only)]
                 filters = []
                 for n, song in enumerate(songs):
-                    row = await session.get(SongTrack, int(song["song_id"]))
-                    if not row or not storage_service.exists(row.storage_path):
-                        raise RuntimeError(f"Song {song.get('song_id')} is missing from storage.")
-                    inputs += ["-i", str(storage_service._path(row.storage_path))]
+                    if song.get("path"):
+                        audio = song["path"]
+                    else:
+                        row = await session.get(SongTrack, int(song["song_id"]))
+                        if not row or not storage_service.exists(row.storage_path):
+                            raise RuntimeError(f"Song {song.get('song_id')} is missing from storage.")
+                        audio = str(storage_service._path(row.storage_path))
+                    inputs += ["-i", audio]
                     delay = int(float(song.get("start_sec") or 0) * 1000)
                     vol = float(song.get("volume_db") if song.get("volume_db") is not None else (timeline.get("volumes") or {}).get("song", -6))
-                    filters.append(f"[{n+1}:a]adelay={delay}|{delay},volume={vol}dB[a{n}]")
+                    filters.append(
+                        f"[{n+1}:a]adelay={delay}|{delay},volume={vol}dB,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out:.2f}:d=1[a{n}]"
+                    )
                 mix = "".join(f"[a{n}]" for n in range(len(songs))) + f"amix=inputs={len(songs)}:duration=longest[a]"
                 _run(
                     ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters + [mix]),
