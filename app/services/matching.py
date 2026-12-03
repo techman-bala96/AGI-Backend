@@ -15,6 +15,7 @@ from ..services.crop import smart_crop_service
 from ..services.logic_dsl import evaluate_logic, image_present_identity_ids
 from ..services.ai.ranking import get_ranker, extract_features
 from ..services.scene_match import has_defect, scene_relevance_score
+from ..services.shot_taxonomy import assignment_problems, classify_shot, shot_types
 
 
 def _slot_aspect(slot: Slot) -> float:
@@ -72,6 +73,21 @@ def _resolve_rule_identities(rule: SlotRule, identities: list) -> tuple[list[int
     return include, exclude
 
 
+def _present_role_keys(image: Image, identities: list, identity_embeddings: dict) -> set[str]:
+    present: set[str] = set()
+    faces = [np.asarray(face.embedding) for face in (image.faces or []) if getattr(face, "embedding", None) is not None]
+    if not faces:
+        return present
+    for ident in identities:
+        centroid = identity_embeddings.get(ident.id)
+        if centroid is None or not getattr(ident, "role_key", None):
+            continue
+        vector = np.asarray(centroid)
+        if any(float(np.dot(face, vector)) >= 0.5 for face in faces):
+            present.add(_norm_role(ident.role_key))
+    return present
+
+
 def _image_satisfies_rule(
     image: Image,
     rule: SlotRule,
@@ -100,6 +116,27 @@ def _image_satisfies_rule(
                 return False
 
     if has_defect(image, min_quality=float(getattr(rule, "min_quality_score", 0) or 0) or 0.12):
+        return False
+
+    known_shots = set(shot_types())
+    wanted_shot = getattr(rule, "scene_type", None)
+    if wanted_shot not in known_shots:
+        wanted_shot = None
+    required_roles = list(getattr(rule, "must_include_roles", None) or [])
+    labels = set(_image_object_labels(image))
+    meta = image.technical_metadata or {}
+    for key in ("scene_tags", "tags"):
+        extra = meta.get(key)
+        if isinstance(extra, list):
+            labels.update(str(item).lower() for item in extra)
+    predicted = classify_shot(labels, len(image.faces or []), _image_pose_type(image))
+    present_roles = _present_role_keys(image, identities, identity_embeddings)
+    if assignment_problems(
+        wanted_shot=wanted_shot,
+        predicted_shot=predicted,
+        required_roles=required_roles,
+        present_roles=present_roles,
+    ):
         return False
 
     if not image.faces:
@@ -143,8 +180,7 @@ def _image_satisfies_rule(
         # already checked above
         pass
     elif getattr(rule, "must_include_roles", None) and not must_include:
-        # Roles specified but nobody registered with those keys yet — don't hard-block fill
-        pass
+        return False
 
     for ident_id in must_not_include:
         centroid = centroid_arr.get(ident_id)
@@ -277,6 +313,11 @@ class SlotMatchingService:
             if isinstance(slot.instructions, dict):
                 if not rule.scene_type:
                     rule.scene_type = slot.instructions.get("scene_type")
+                shot = slot.instructions.get("shot_type")
+                if shot in set(shot_types()):
+                    rule.scene_type = shot
+                if not getattr(rule, "must_include_roles", None):
+                    rule.must_include_roles = slot.instructions.get("must_include_roles")
                 if not rule.chapter:
                     rule.chapter = slot.instructions.get("chapter")
                 if not rule.must_include_roles:
@@ -353,6 +394,11 @@ class SlotMatchingService:
                         best_score = sc
                         best_image = img
 
+            if best_image is None and rule and (
+                list(getattr(rule, "must_include_roles", None) or [])
+                or getattr(rule, "scene_type", None) in set(shot_types())
+            ):
+                slot.status = "FLAGGED"
             if best_image:
                 slot.image_id = best_image.id
                 slot.score = best_score

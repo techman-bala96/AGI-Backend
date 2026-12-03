@@ -47,6 +47,7 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
                     "requirement": brief.get("requirement"),
                     "required_objects": brief.get("required_objects") or [],
                     "must_include_roles": brief.get("must_include_roles") or [],
+                    "optional_roles": brief.get("optional_roles") or [],
                     "must_exclude_roles": brief.get("must_exclude_roles") or [],
                     "scene_type": brief.get("scene_type"),
                     "chapter": brief.get("chapter"),

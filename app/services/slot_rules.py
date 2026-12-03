@@ -47,6 +47,7 @@ POSE_TYPES = ("full_body", "half_body", "close_up")
 _TAG_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 _OVERRIDE_KEYS = (
     "roles",
+    "optional_roles",
     "exclude",
     "requirement",
     "subject_tags",
@@ -58,6 +59,19 @@ _OVERRIDE_KEYS = (
     "crosses_fold",
     "treatment",
 )
+
+
+def _taxonomy_shot_types() -> list[str]:
+    try:
+        from .shot_taxonomy import shot_types
+
+        names = list(shot_types())
+    except Exception:
+        names = []
+    for name in SHOT_TYPES:
+        if name not in names:
+            names.append(name)
+    return names
 
 
 def roles_for_event(event: str) -> list[dict[str, str]]:
@@ -79,7 +93,7 @@ def vocabulary(event: str, extra_tags: list[str] | None = None) -> dict[str, Any
         "subject_tags": tags,
         "requirements": list(REQUIREMENTS),
         "compound_ops": list(COMPOUND_OPS),
-        "shot_types": list(SHOT_TYPES),
+        "shot_types": _taxonomy_shot_types(),
         "pose_types": list(POSE_TYPES),
         "treatments": known_tokens(),
     }
@@ -115,6 +129,7 @@ def _auto_values(slot: dict, canvas: dict) -> dict[str, Any]:
         compound = "union"
     return {
         "roles": list(brief.get("must_include_roles") or []),
+        "optional_roles": list(brief.get("optional_roles") or []),
         "exclude": list(brief.get("must_exclude_roles") or []),
         "requirement": brief.get("requirement"),
         "subject_tags": list(brief.get("required_objects") or []),
@@ -230,7 +245,7 @@ def clean_override(raw: dict) -> dict:
         value = raw[key]
         if key == "treatment":
             out[key] = parse_treatment(value)
-        elif key in {"roles", "exclude", "subject_tags"}:
+        elif key in {"roles", "exclude", "subject_tags", "optional_roles"}:
             if isinstance(value, str):
                 value = [part.strip() for part in re.split(r"[,+|]", value) if part.strip()]
             out[key] = [str(item).strip().lower().replace(" ", "_").replace("-", "_") for item in value]
@@ -269,6 +284,7 @@ def effective_brief(slot: dict, blueprint: dict) -> dict:
     brief.update(
         {
             "must_include_roles": rules.get("roles") or [],
+            "optional_roles": rules.get("optional_roles") or [],
             "must_exclude_roles": rules.get("exclude") or [],
             "requirement": rules.get("requirement"),
             "required_objects": rules.get("subject_tags") or [],
