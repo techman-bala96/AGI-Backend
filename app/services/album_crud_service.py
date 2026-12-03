@@ -28,6 +28,52 @@ class AtuIntegrationError(Exception):
         super().__init__(message)
 
 
+
+def _catalog_layout(t: dict):
+    from ..schemas.album import CatalogSlotResponse, LayoutTextResponse
+    canvas_w = float(t.get("canvas_width") or 1) or 1
+    canvas_h = float(t.get("canvas_height") or 1) or 1
+    slots = []
+    for idx, raw in enumerate(t.get("slots") or []):
+        brief = raw.get("slot_brief") or {}
+        bbox_n = raw.get("bbox_norm") or {}
+        bbox = raw.get("bbox") or {}
+        x = float(bbox_n.get("x", float(bbox.get("x", 0)) / canvas_w)) * 100.0
+        y = float(bbox_n.get("y", float(bbox.get("y", 0)) / canvas_h)) * 100.0
+        w = float(bbox_n.get("w", float(bbox.get("w", 0)) / canvas_w)) * 100.0
+        h = float(bbox_n.get("h", float(bbox.get("h", 0)) / canvas_h)) * 100.0
+        slots.append(CatalogSlotResponse(
+            slot_id=raw.get("slot_name") or f"slot_{idx}",
+            x_pct=x, y_pct=y, width_pct=w, height_pct=h,
+            z_index=int(raw.get("z_index", idx)),
+            instruction_text=raw.get("instruction_text"),
+            must_include_roles=brief.get("must_include_roles") or None,
+            must_exclude_roles=brief.get("must_exclude_roles") or None,
+            min_faces=brief.get("min_faces"),
+            max_faces=brief.get("max_faces"),
+            scene_type=brief.get("scene_type"),
+            chapter=brief.get("chapter"),
+            pose_type=brief.get("pose_type"),
+            required_objects=brief.get("required_objects") or None,
+            requirement=brief.get("requirement"),
+            shot_type=brief.get("shot_type"),
+            label=brief.get("label"),
+        ))
+    texts = []
+    for raw in t.get("texts") or []:
+        texts.append(LayoutTextResponse(
+            kind=raw.get("kind") or "title",
+            x_pct=float(raw.get("x_pct", 0)),
+            y_pct=float(raw.get("y_pct", 0)),
+            w_pct=float(raw.get("w_pct", 0)),
+            h_pct=float(raw.get("h_pct", 0)),
+            text=raw.get("text") or "",
+            sub=raw.get("sub") or "",
+            align=raw.get("align") or "center",
+        ))
+    return slots, texts
+
+
 class AlbumCrudService:
     """Depends on AlbumRepository and EventTypeRepository (DIP), not raw SQL in routes."""
 
@@ -129,6 +175,7 @@ class AlbumCrudService:
                 continue
             if color_mode and t_mode and str(t_mode).upper() != str(color_mode).upper():
                 continue
+            slots, texts = _catalog_layout(t)
             out.append(
                 AvailableTemplateResponse(
                     id=f"atu:{t.get('id')}",
@@ -143,6 +190,12 @@ class AlbumCrudService:
                     resolution_dpi=int(t_dpi) if t_dpi is not None else None,
                     bit_depth=int(t_bit) if t_bit is not None else None,
                     color_mode=t_mode,
+                    event_type=t.get("event_type"),
+                    style_type=raw_style,
+                    canvas_width=t.get("canvas_width"),
+                    canvas_height=t.get("canvas_height"),
+                    slots=slots or None,
+                    texts=texts or None,
                 )
             )
         source, rows = choose_template_source([], out)

@@ -104,6 +104,38 @@ class TemplateSheetResponse(BaseModel):
         from_attributes = True
 
 # ----- Available templates (for selection) -----
+class CatalogSlotResponse(BaseModel):
+    slot_id: str
+    x_pct: float
+    y_pct: float
+    width_pct: float
+    height_pct: float
+    z_index: int = 0
+    instruction_text: Optional[str] = None
+    must_include_roles: Optional[List[str]] = None
+    must_exclude_roles: Optional[List[str]] = None
+    min_faces: Optional[int] = None
+    max_faces: Optional[int] = None
+    scene_type: Optional[str] = None
+    chapter: Optional[str] = None
+    pose_type: Optional[str] = None
+    required_objects: Optional[List[str]] = None
+    requirement: Optional[str] = None
+    shot_type: Optional[str] = None
+    label: Optional[str] = None
+
+
+class LayoutTextResponse(BaseModel):
+    kind: str
+    x_pct: float
+    y_pct: float
+    w_pct: float
+    h_pct: float
+    text: str = ""
+    sub: str = ""
+    align: str = "center"
+
+
 class AvailableTemplateResponse(BaseModel):
     id: str
     preview_image_url: Optional[str] = None
@@ -118,6 +150,13 @@ class AvailableTemplateResponse(BaseModel):
     resolution_dpi: Optional[int] = None
     bit_depth: Optional[int] = None
     color_mode: Optional[str] = None
+    event_type: Optional[str] = None
+    style_type: Optional[str] = None
+    canvas_width: Optional[int] = None
+    canvas_height: Optional[int] = None
+    # Blank layout: window geometry and title/folio placeholders. Sample photos are not part of the template.
+    slots: Optional[List[CatalogSlotResponse]] = None
+    texts: Optional[List[LayoutTextResponse]] = None
 
 class SelectTemplateRequest(BaseModel):
     template_id: str
