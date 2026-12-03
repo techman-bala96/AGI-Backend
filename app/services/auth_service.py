@@ -29,6 +29,11 @@ class AuthService:
     async def register(self, payload: UserCreate) -> UserResponse:
         if await self._users.email_exists(payload.email):
             raise HTTPException(status_code=400, detail="Email already registered")
+        if (payload.role or "").strip().upper() == "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin accounts are not created through registration",
+            )
         user = User(
             email=payload.email,
             hashed_password=get_password_hash(payload.password),

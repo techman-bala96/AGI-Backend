@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.access import assert_role
 from ..core.security import decode_access_token
 from ..db.session import get_db
 from ..models.models import User
@@ -18,6 +19,7 @@ from ..repositories.sheet_slot_repository import SqlAlchemySheetSlotRepository
 from ..repositories.role_pack_repository import SqlAlchemyRolePackRepository
 from ..repositories.slot_rule_repository import SqlAlchemySlotRuleRepository
 from ..repositories.template_layout_repository import SqlAlchemyTemplateLayoutRepository
+from ..repositories.template_set_repository import SqlAlchemyTemplateSetRepository
 from ..repositories.user_repository import SqlAlchemyUserRepository
 from ..services.album_crud_service import AlbumCrudService
 from ..services.album_workflow_service import AlbumWorkflowService
@@ -28,6 +30,7 @@ from ..services.role_pack_service import RolePackService
 from ..services.slot_assignment_service import SlotAssignmentService
 from ..services.slot_rule_service import SlotRuleService
 from ..services.template_catalog_service import TemplateCatalogService
+from ..services.template_set_service import TemplateSetService
 
 http_bearer = HTTPBearer(auto_error=False)
 
@@ -66,17 +69,13 @@ async def get_current_user(
 
 def require_roles(*allowed_roles: str):
     async def _require(user: User = Depends(get_current_user)) -> User:
-        if user.role not in allowed_roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Requires one of: {allowed_roles}",
-            )
-        return user
+        return assert_role(user, *allowed_roles)
 
     return _require
 
 
 RequireOwner = Annotated[User, Depends(require_roles("OWNER"))]
+RequireAdmin = Annotated[User, Depends(require_roles("ADMIN"))]
 RequireOwnerOrDesigner = Annotated[User, Depends(require_roles("OWNER", "DESIGNER"))]
 CurrentUserOptional = Annotated[User | None, Depends(get_current_user_optional)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -127,8 +126,9 @@ def get_export_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyExpor
 def get_album_crud_service(
     albums: SqlAlchemyAlbumRepository = Depends(get_album_repository),
     events: SqlAlchemyEventTypeRepository = Depends(get_event_type_repository),
+    db: AsyncSession = Depends(get_db),
 ) -> AlbumCrudService:
-    return AlbumCrudService(albums=albums, events=events)
+    return AlbumCrudService(albums=albums, events=events, sets=SqlAlchemyTemplateSetRepository(db))
 
 
 def get_event_type_service(
@@ -141,6 +141,16 @@ def get_template_catalog_service(
     templates: SqlAlchemyTemplateLayoutRepository = Depends(get_template_layout_repository),
 ) -> TemplateCatalogService:
     return TemplateCatalogService(templates)
+
+
+def get_template_set_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyTemplateSetRepository:
+    return SqlAlchemyTemplateSetRepository(db)
+
+
+def get_template_set_service(
+    sets: SqlAlchemyTemplateSetRepository = Depends(get_template_set_repository),
+) -> TemplateSetService:
+    return TemplateSetService(sets)
 
 
 def get_album_workflow_service(

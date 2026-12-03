@@ -175,9 +175,85 @@ async def _auto_fill_async(album_id: int):
         albums = SqlAlchemyAlbumRepository(db)
         album = await albums.get_by_id(album_id)
         if album:
-            album.status = "AUTO_FILLED"
+            if album.template_set_id:
+                problems = await _admin_fill_problems(db, album_id)
+                config = dict(album.background_config or {})
+                config["quality_gate"] = {"passed": not problems, "problems": problems}
+                album.background_config = config
+                album.status = "AUTO_FILLED" if not problems else "FAILED"
+            else:
+                album.status = "AUTO_FILLED"
             await albums.commit()
         return f"Auto-filled album {album_id}"
+
+
+async def _admin_fill_problems(db, album_id: int) -> list[str]:
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from .models.models import Album, Image, Sheet, Slot
+    from .services.admin_quality_gate import filled_problems
+
+    result = await db.execute(
+        select(Album)
+        .where(Album.id == album_id)
+        .options(
+            selectinload(Album.sheets)
+            .selectinload(Sheet.slots)
+            .selectinload(Slot.image)
+            .selectinload(Image.faces),
+            selectinload(Album.sheets)
+            .selectinload(Sheet.slots)
+            .selectinload(Slot.image)
+            .selectinload(Image.objects),
+        )
+    )
+    album = result.scalar_one_or_none()
+    if album is None:
+        return ["album not found"]
+    assignments = []
+    for sheet in album.sheets or []:
+        for slot in sheet.slots or []:
+            instructions = slot.instructions or {}
+            brief = instructions.get("slot_brief") or {}
+            image = slot.image
+            faces = []
+            labels = []
+            object_box = None
+            if image is not None:
+                for face in image.faces or []:
+                    box = _as_box(face.bounding_box)
+                    if box:
+                        faces.append(box)
+                for obj in image.objects or []:
+                    if obj.label:
+                        labels.append(str(obj.label))
+                    if object_box is None:
+                        object_box = _as_box(obj.bounding_box)
+            required = list(brief.get("required_objects") or instructions.get("required_objects") or [])
+            shot = brief.get("shot_type") or instructions.get("shot_type")
+            assignments.append(
+                {
+                    "slot_id": slot.slot_id_in_layout,
+                    "image_id": slot.image_id,
+                    "requirement": brief.get("requirement") or instructions.get("requirement"),
+                    "required_objects": required,
+                    "detected_labels": labels,
+                    "face_boxes": faces,
+                    "crop": _as_box(slot.crop_data),
+                    "whole_object": shot == "detail",
+                    "object_box": object_box,
+                }
+            )
+    return filled_problems(assignments)
+
+
+def _as_box(value) -> dict | None:
+    if isinstance(value, dict) and {"x", "y", "w", "h"} <= set(value):
+        return {"x": value["x"], "y": value["y"], "w": value["w"], "h": value["h"]}
+    if isinstance(value, (list, tuple)) and len(value) >= 4:
+        return {"x": value[0], "y": value[1], "w": value[2], "h": value[3]}
+    return None
 
 
 async def _set_album_status(album_id: int, status: str):

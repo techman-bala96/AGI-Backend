@@ -8,6 +8,8 @@ from ..repositories.album_repository import AlbumRepository
 from ..repositories.event_type_repository import EventTypeRepository
 from ..schemas.album import AlbumCreate, AlbumUpdate, AvailableTemplateResponse
 from .atu_templates import list_templates as atu_list_templates
+from .template_set_catalog import CategoryError, parse_category
+from .template_set_service import choose_template_source
 
 
 class AlbumNotFoundError(Exception):
@@ -33,9 +35,11 @@ class AlbumCrudService:
         self,
         albums: AlbumRepository,
         events: EventTypeRepository,
+        sets=None,
     ) -> None:
         self._albums = albums
         self._events = events
+        self._sets = sets
 
     async def create_album(self, album_in: AlbumCreate, user_id: int | None) -> Album:
         db_album = Album(
@@ -45,6 +49,7 @@ class AlbumCrudService:
             bit_depth=album_in.bit_depth,
             sheet_count=album_in.sheet_count,
             album_size=album_in.album_size,
+            style_family=getattr(album_in, "style_family", None),
             status="CONFIGURING",
             user_id=user_id,
         )
@@ -85,6 +90,11 @@ class AlbumCrudService:
             raise EventTypeNotFoundError()
 
         effective_sheet_size = sheet_size or album.album_size
+        wanted_look = style_family or album.style_family
+        admin_sets = await self._published_sets(event.slug, wanted_look, album.orientation, effective_sheet_size)
+        if admin_sets:
+            source, rows = choose_template_source(admin_sets, [])
+            return rows if source == "admin" else []
         # Prefer explicit style_type; style_family is filtered in-process (ATU exact-matches style_type).
         atu_style = style_type if style_type and not style_family else None
 
@@ -135,7 +145,40 @@ class AlbumCrudService:
                     color_mode=t_mode,
                 )
             )
-        return out
+        source, rows = choose_template_source([], out)
+        return rows if source == "builtin" else []
+
+    async def _published_sets(self, event_slug: str | None, look: str | None, orientation: str | None, size: str | None):
+        if self._sets is None or not event_slug or not look or not orientation or not size:
+            return []
+        try:
+            category = parse_category(event=event_slug, look=look, orientation=orientation, size=size)
+        except CategoryError:
+            return []
+        rows = await self._sets.list_sets(
+            event=category["event"],
+            look=category["look"],
+            orientation=category["orientation"],
+            size=category["size"],
+            status="published",
+        )
+        return [
+            AvailableTemplateResponse(
+                id=f"set:{row.id}",
+                preview_image_url=None,
+                min_sheets=1,
+                max_sheets=max(1, sum(1 for item in (row.files or []) if item.status == "accepted")),
+                orientation=row.orientation,
+                version=str(row.version),
+                style_tags=[row.name],
+                style_family=row.look,
+                sheet_size=row.sheet_size,
+                resolution_dpi=300,
+                bit_depth=16,
+                color_mode="RGB",
+            )
+            for row in rows
+        ]
 
 
 def _canonical_family(value: str | None) -> str | None:

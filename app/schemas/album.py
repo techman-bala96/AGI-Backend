@@ -41,6 +41,7 @@ class AlbumBase(BaseModel):
     bit_depth: int = 16  # 8 | 16 | 32
     sheet_count: int
     album_size: Optional[str] = None  # e.g. "8x10", "12x12" (inches)
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid
 
 class AlbumCreate(AlbumBase):
     pass
@@ -49,6 +50,8 @@ class AlbumUpdate(BaseModel):
     title: Optional[str] = None
     sheet_count: Optional[int] = None
     album_size: Optional[str] = None
+    style_family: Optional[str] = None
+    template_set_id: Optional[int] = None
     background_config: Optional[Dict[str, Any]] = None
     status: Optional[str] = None
 
@@ -57,6 +60,7 @@ class AlbumResponse(AlbumBase):
     user_id: Optional[int] = None
     status: str
     template_id: Optional[int] = None
+    template_set_id: Optional[int] = None
     background_config: Optional[Dict] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
