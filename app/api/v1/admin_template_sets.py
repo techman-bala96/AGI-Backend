@@ -1,6 +1,6 @@
 """Admin upload and publishing for template sets. Designers and clients cannot call these."""
-from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 
 from ...api.deps import RequireAdmin, get_template_set_service
 from ...schemas.template_set import TemplateSetCreateResult, TemplateSetResponse
@@ -111,6 +111,59 @@ async def replace_template(
 ):
     payload = await file.read()
     return await svc.replace_file(set_id, file_id, file.filename or "template.psd", payload)
+
+
+@router.get("/{set_id}/slot-rules")
+async def get_slot_rules(
+    set_id: int,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    return await svc.slot_rules(set_id)
+
+
+@router.put("/{set_id}/slot-rules")
+async def save_slot_rules(
+    set_id: int,
+    request: Request,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    body = await request.json()
+    return await svc.save_slot_rules(set_id, body.get("slots") or [], body.get("extra_subject_tags") or [])
+
+
+@router.get("/{set_id}/slot-rules.csv")
+async def export_slot_rules_csv(
+    set_id: int,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    document = await svc.slot_rules(set_id)
+    body, media = svc.rules_export(document, "csv")
+    return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="set-{set_id}-slot-rules.csv"'})
+
+
+@router.get("/{set_id}/slot-rules.json")
+async def export_slot_rules_json(
+    set_id: int,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    document = await svc.slot_rules(set_id)
+    body, media = svc.rules_export(document, "json")
+    return Response(content=body, media_type=media, headers={"Content-Disposition": f'attachment; filename="set-{set_id}-slot-rules.json"'})
+
+
+@router.post("/{set_id}/slot-rules/import")
+async def import_slot_rules(
+    set_id: int,
+    _admin: RequireAdmin,
+    file: UploadFile = File(...),
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    payload = await file.read()
+    return await svc.import_slot_rules(set_id, payload, file.content_type or "")
 
 
 @router.delete("/{set_id}")

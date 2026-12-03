@@ -1,7 +1,9 @@
 """Create, publish, and read admin template sets."""
 from __future__ import annotations
 
+import csv
 import io
+import json
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +30,9 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
     for index, slot in enumerate(blueprint.get("slots") or []):
         bbox = slot.get("bbox") or {}
         norm = slot.get("bbox_norm") or {}
-        brief = slot.get("slot_brief") or {}
+        from .slot_rules import effective_brief
+
+        brief = effective_brief(slot, blueprint)
         frames.append(
             {
                 "slot_id": slot.get("slot_name") or f"slot_{index}",
@@ -178,6 +182,18 @@ class TemplateSetService:
                     status_code=409,
                     detail="Publish requires every PSD to be accepted and at least one template",
                 )
+            from .slot_rules import file_slot_views, sentences_for
+
+            rule_problems = []
+            extra = []
+            for item in accepted:
+                blueprint = item.blueprint or {}
+                extra = list(blueprint.get("extra_subject_tags") or extra)
+                rule_problems.extend(
+                    sentences_for(item.filename, file_slot_views(blueprint), row.event_slug, extra)
+                )
+            if rule_problems:
+                raise HTTPException(status_code=409, detail={"problems": rule_problems})
             row.status = "published"
             row.published_at = datetime.now(timezone.utc)
         elif status == "draft":
@@ -219,6 +235,110 @@ class TemplateSetService:
         if not path.exists():
             raise HTTPException(status_code=404, detail="Thumbnail not found")
         return path
+
+    async def slot_rules(self, set_id: int) -> dict:
+        row = await self._require(set_id)
+        from .slot_rules import file_slot_views, sentences_for, vocabulary
+
+        files = []
+        problems = []
+        extra: list[str] = []
+        for item in row.files or []:
+            blueprint = item.blueprint or {}
+            extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
+            views = file_slot_views(blueprint) if item.status == "accepted" else []
+            problems.extend(sentences_for(item.filename, views, row.event_slug, extra))
+            files.append(
+                {
+                    "file_id": item.id,
+                    "filename": item.filename,
+                    "status": item.status,
+                    "thumbnail_url": self._urls(row).get(item.id),
+                    "canvas": {"width": item.canvas_width, "height": item.canvas_height, "dpi": item.dpi},
+                    "slots": views,
+                }
+            )
+        return {
+            "set_id": row.id,
+            "name": row.name,
+            "version": int(row.version or 1),
+            "status": row.status,
+            "event": row.event_slug,
+            "look": row.look,
+            "vocabulary": vocabulary(row.event_slug, extra),
+            "extra_subject_tags": extra,
+            "files": files,
+            "problems": problems,
+        }
+
+    async def save_slot_rules(self, set_id: int, slots: list[dict], extra_tags: list[str]) -> dict:
+        row = await self._require(set_id)
+        if row.status == "archived":
+            raise HTTPException(status_code=409, detail="Archived sets cannot be edited")
+        from .slot_rules import apply_overrides, normalize_extra_tag
+
+        cleaned_tags = []
+        bad_tags = []
+        for tag in extra_tags:
+            cleaned = normalize_extra_tag(str(tag))
+            if cleaned is None:
+                bad_tags.append(str(tag))
+            elif cleaned not in cleaned_tags:
+                cleaned_tags.append(cleaned)
+        by_file: dict[int, list[dict]] = {}
+        for item in slots:
+            by_file.setdefault(int(item.get("file_id") or 0), []).append(item)
+        unknown_files = []
+        unknown_slots = []
+        files = {item.id: item for item in row.files or []}
+        for file_id, updates in by_file.items():
+            target = files.get(file_id)
+            if target is None or not target.blueprint:
+                unknown_files.append(file_id)
+                continue
+            blueprint, missing = apply_overrides(target.blueprint, updates)
+            blueprint["extra_subject_tags"] = cleaned_tags
+            target.blueprint = blueprint
+            unknown_slots.extend(missing)
+        row.version = int(row.version or 1) + 1
+        await self._sets.flush()
+        report = await self.slot_rules(set_id)
+        if unknown_files or unknown_slots or bad_tags or report["problems"]:
+            if row.status == "published":
+                row.status = "draft"
+                row.published_at = None
+        await self._sets.commit()
+        report = await self.slot_rules(set_id)
+        report["unknown_files"] = unknown_files
+        report["unknown_slots"] = unknown_slots
+        report["rejected_tags"] = bad_tags
+        return report
+
+    async def import_slot_rules(self, set_id: int, payload: bytes, content_type: str) -> dict:
+        from .slot_rules import parse_rules_import
+
+        try:
+            rows, extra = parse_rules_import(payload, content_type)
+        except (json.JSONDecodeError, UnicodeDecodeError, csv.Error) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read the slot rules file: {exc}") from exc
+        return await self.save_slot_rules(set_id, rows, extra)
+
+    def rules_export(self, document: dict, kind: str) -> tuple[str, str]:
+        from .slot_rules import rules_to_csv
+
+        if kind == "csv":
+            return rules_to_csv(document["files"]), "text/csv"
+        body = {
+            "set_id": document["set_id"],
+            "version": document["version"],
+            "extra_subject_tags": document["extra_subject_tags"],
+            "slots": [
+                {"file_id": file["file_id"], "filename": file["filename"], "slot_name": slot["slot_name"], **slot["effective"]}
+                for file in document["files"]
+                for slot in file["slots"]
+            ],
+        }
+        return json.dumps(body, indent=2), "application/json"
 
     async def _require(self, set_id: int) -> TemplateSet:
         row = await self._sets.get(set_id)
