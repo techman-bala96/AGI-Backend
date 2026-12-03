@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from app.core.access import assert_role
 from app.services.admin_quality_gate import filled_problems, structural_problems
+from app.services.ingest_messages import explain_failure
 from app.services.psd_ingest import atu_backend_path, ingest_psd
 from app.services.template_set_catalog import CategoryError, parse_category
 from app.services.template_set_service import choose_template_source, psd_members
@@ -46,6 +47,19 @@ def test_zip_and_loose_psd_are_accepted_and_other_files_are_not():
     assert [name for name, _payload in members] == ["one.psd", "two.psd", "extra.psd"]
     with pytest.raises(HTTPException):
         psd_members([("picture.jpg", b"jpeg")])
+
+
+def test_a_python_traceback_becomes_a_plain_sentence():
+    raw = (
+        'Traceback (most recent call last):\n'
+        '  File "/agent/repos/ATU-Backend/app/blueprint.py", line 421, in extract_psd_blueprint\n'
+        "OSError: Failed to read data section: read=9, expected=26."
+    )
+    message = explain_failure(raw)
+    assert "Traceback" not in message
+    assert ".py" not in message
+    assert "Photoshop PSD" in message
+    assert message.endswith(".")
 
 
 def test_structural_gate_flags_the_wrong_canvas_and_a_broken_mask():

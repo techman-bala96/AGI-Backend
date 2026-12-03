@@ -12,7 +12,9 @@ from ..models.models import TemplateSet, TemplateSetFile
 from ..repositories.template_set_repository import SqlAlchemyTemplateSetRepository
 from ..schemas.template_set import TemplateSetCreateResult, set_response
 from .admin_quality_gate import structural_problems
+from .ingest_messages import explain_failure
 from .psd_ingest import ingest_psd, write_bytes
+from .spread_preview import render_spread_preview
 from .template_set_catalog import CategoryError, parse_category
 
 STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "template-sets"
@@ -253,11 +255,11 @@ class TemplateSetService:
         try:
             blueprint = ingest_psd(psd_path, folder / "ingest", category)
         except RuntimeError as exc:
-            problems.append(str(exc))
+            problems.append(explain_failure(str(exc)))
         else:
             problems.extend(structural_problems(blueprint, category))
-        preview = folder / "ingest" / "preview.png"
-        thumbnail = str(preview) if preview.exists() else None
+        preview = folder / "preview.png"
+        thumbnail = str(preview) if render_spread_preview(psd_path, blueprint, preview) else None
         canvas = blueprint.get("canvas") or {}
         return {
             "filename": Path(filename).name,
@@ -278,5 +280,5 @@ class TemplateSetService:
         return {
             item.id: f"{prefix}/{row.id}/templates/{item.id}/thumbnail"
             for item in (row.files or [])
-            if item.thumbnail_path and item.status == "accepted"
+            if item.thumbnail_path
         }
