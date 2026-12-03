@@ -75,24 +75,42 @@ def point_in_polygon(x: float, y: float, points: Iterable[Point], margin: float 
 
 
 def body_points(face: tuple[float, float, float, float], width: int, height: int) -> list[Point]:
-    """Head, shoulders and hands in image pixels. Hands are omitted when the photo does not reach them."""
+    """Hair crown, ears, shoulders and hands. The crown is kept even when it is above the frame."""
     x, y, w, h = face
     cx = x + w / 2
-    points = [
-        (cx, y - 0.4 * h),
-        (cx, y + h),
-        (x, y + 0.3 * h),
-        (x + w, y + 0.3 * h),
-        (cx - 0.9 * w, y + h + 0.35 * h),
-        (cx + 0.9 * w, y + h + 0.35 * h),
-        (cx - 1.05 * w, y + h + 1.15 * h),
-        (cx + 1.05 * w, y + h + 1.15 * h),
-    ]
-    kept = []
-    for px, py in points:
+    crown = (cx, y - 0.6 * h)
+    ears = [(x - 0.12 * w, y + 0.45 * h), (x + w + 0.12 * w, y + 0.45 * h)]
+    shoulders = [(cx - 0.55 * w, y + h + 0.22 * h), (cx + 0.55 * w, y + h + 0.22 * h)]
+    chin = (cx, y + h)
+    kept = [crown]
+    for px, py in (*ears, chin, *shoulders):
         if 0 <= px <= width and 0 <= py <= height:
             kept.append((px, py))
     return kept
+
+
+def fold_u(x_pct: float, width_pct: float) -> float | None:
+    """Slot-local position of the page fold when this one window crosses it."""
+    if width_pct <= 0:
+        return None
+    if x_pct < 50 < x_pct + width_pct:
+        return (50 - x_pct) / width_pct
+    return None
+
+
+def face_on_fold(
+    faces: list[tuple[float, float, float, float]],
+    crop: tuple[float, float, float, float],
+    fold: float,
+    *,
+    band: float = 0.08,
+) -> str | None:
+    """A face whose centre lands on the fold cannot fill a gutter-crossing window."""
+    for x, y, w, h in faces:
+        u, _v = crop_to_slot(x + w / 2, y + h / 2, crop)
+        if abs(u - fold) <= band:
+            return "a face sits on the fold"
+    return None
 
 
 def crop_to_slot(px: float, py: float, crop: tuple[float, float, float, float]) -> Point:
@@ -108,18 +126,81 @@ def people_inside_mask(
     mask_points: list[list[float]],
     *,
     headroom: float = 0.04,
+    parts: list[dict] | None = None,
 ) -> str | None:
-    """None when every visible head, shoulder and hand lies inside the mask."""
-    poly = [(p[0], p[1]) for p in mask_points]
-    if len(poly) < 3:
+    """None when every visible head, ear and shoulder lies inside the visible mask."""
+    poly = [(p[0], p[1]) for p in (mask_points or [])]
+    if not parts and len(poly) < 3:
         return "slot has no mask"
     for face in faces:
         for px, py in body_points(face, width, height):
+            if py < 0 or px < 0 or px > width:
+                return "the photo already cuts the hair or an ear"
             u, v = crop_to_slot(px, py, crop)
             if u < -0.02 or v < -0.02 or u > 1.02 or v > 1.02:
-                return "the crop cuts a head, hand or shoulder"
-            if not point_in_polygon(u, v, poly, margin=headroom):
+                return "the crop cuts hair, an ear or a shoulder"
+            if not _inside_visible(u, v, poly, parts, headroom):
                 return "a head or hand falls outside the visible mask"
+    return None
+
+
+def _inside_visible(u: float, v: float, poly: list[Point], parts: list[dict] | None, margin: float) -> bool:
+    """Union of add parts, then subtraction. A single polygon is the simple case."""
+    if not parts:
+        return point_in_polygon(u, v, poly, margin=margin)
+    added = False
+    for part in parts:
+        ring = [(float(p[0]), float(p[1])) for p in part.get("points") or []]
+        if len(ring) < 3:
+            continue
+        hit = point_in_polygon(u, v, ring, margin=0 if part.get("op") == "subtract" else margin)
+        if part.get("op") == "subtract" and hit:
+            return False
+        if part.get("op") != "subtract" and hit:
+            added = True
+    return added
+
+
+def shared_seams(parts: list[dict]) -> list[tuple]:
+    """Edges where two added rectangles meet. A face must not sit on that seam."""
+    rects = []
+    for part in parts:
+        if part.get("op") == "subtract":
+            continue
+        xs = [float(p[0]) for p in part.get("points") or []]
+        ys = [float(p[1]) for p in part.get("points") or []]
+        if xs and ys:
+            rects.append((min(xs), min(ys), max(xs), max(ys)))
+    seams = []
+    for i, a in enumerate(rects):
+        for b in rects[i + 1 :]:
+            for edge in (a[0], a[2]):
+                if abs(edge - b[0]) < 1e-4 or abs(edge - b[2]) < 1e-4:
+                    y0, y1 = max(a[1], b[1]), min(a[3], b[3])
+                    if y1 - y0 > 0.02:
+                        seams.append(("v", edge, y0, y1))
+            for edge in (a[1], a[3]):
+                if abs(edge - b[1]) < 1e-4 or abs(edge - b[3]) < 1e-4:
+                    x0, x1 = max(a[0], b[0]), min(a[2], b[2])
+                    if x1 - x0 > 0.02:
+                        seams.append(("h", edge, x0, x1))
+    return seams
+
+
+def face_on_seam(
+    faces: list[tuple[float, float, float, float]],
+    crop: tuple[float, float, float, float],
+    seams: list[tuple],
+    *,
+    band: float = 0.045,
+) -> str | None:
+    for x, y, w, h in faces:
+        u, v = crop_to_slot(x + w / 2, y - 0.45 * h, crop)
+        for kind, pos, a, b in seams:
+            if kind == "v" and abs(u - pos) <= band and a - band <= v <= b + band:
+                return "a face sits on the seam between joined slots"
+            if kind == "h" and abs(v - pos) <= band and a - band <= u <= b + band:
+                return "a face sits on the seam between joined slots"
     return None
 
 

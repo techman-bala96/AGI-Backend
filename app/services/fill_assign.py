@@ -31,6 +31,8 @@ class PhotoIn:
     ambiguous: set[str] = field(default_factory=set)
     face_too_small: bool = False
     eyes_closed: bool = False
+    chapter: str = ""
+    taken_at: str = ""
 
 
 @dataclass
@@ -48,6 +50,16 @@ class SlotIn:
     shot_type: str = ""
     mask: dict | None = None
     order: int = 0
+    chapter: str = ""
+    content: str = "people"
+    fold_u: float | None = None
+    x_pct: float = 0
+    y_pct: float = 0
+    w_pct: float = 0
+    h_pct: float = 0
+    compound_group: str = ""
+    compound_fill: str = ""
+    compound_op: str = "add"
 
 
 @dataclass
@@ -103,9 +115,9 @@ def protected_box(width: int, height: int, faces: list[tuple[float, float, float
         return None
     x0, y0, x1, y1 = width, height, 0.0, 0.0
     for x, y, w, h in faces:
-        x0 = min(x0, x - 0.28 * w)
-        y0 = min(y0, y - 0.4 * h)
-        x1 = max(x1, x + w + 0.28 * w)
+        x0 = min(x0, x - 0.35 * w)
+        y0 = min(y0, y - 0.7 * h)
+        x1 = max(x1, x + w + 0.35 * w)
         y1 = max(y1, y + h + 0.35 * h)
     x0 = max(0.0, x0)
     y0 = max(0.0, y0)
@@ -171,7 +183,7 @@ def slot_kind(slot: SlotIn) -> str:
     return "group"
 
 
-def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, float, float]], aspect: float, mask_points: list):
+def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, float, float]], aspect: float, mask_points: list, parts: list | None = None):
     """Grow the crop until every head and hand sits inside the mask, or give up."""
     from .slot_mask import people_inside_mask
 
@@ -199,7 +211,7 @@ def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, floa
         nw, nh = w * scale, h * scale
         nx = min(max(0.0, cx - nw / 2), width - nw)
         ny = min(max(0.0, cy - nh / 2), height - nh)
-        if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points) is None:
+        if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points, parts=parts) is None:
             return (nx, ny, nw, nh)
     return None
 
@@ -231,14 +243,28 @@ def image_gate(slot: SlotIn, photo: PhotoIn) -> str | None:
         return "the slot crop would cut a head"
     mask = slot.mask or {}
     points = mask.get("points") if isinstance(mask, dict) else None
-    if points:
-        from .slot_mask import composition_suits
+    parts = mask.get("parts") if isinstance(mask, dict) and isinstance(mask.get("parts"), list) else None
+    if points or parts:
+        from .slot_mask import composition_suits, face_on_seam, shared_seams
 
         suit = composition_suits(str(mask.get("kind") or ""), len(photo.face_boxes) or len(photo.people), ratio)
         if suit:
             return suit
-        if photo.face_boxes and mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, points) is None:
+        ring = points or [[0, 0], [1, 0], [1, 1], [0, 1]]
+        if photo.face_boxes and mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts) is None:
             return "a head or hand falls outside the visible mask"
+        if parts and photo.face_boxes:
+            crop = mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts)
+            if crop and face_on_seam(photo.face_boxes, crop, shared_seams(parts)):
+                return "a face sits on the seam between joined slots"
+    if slot.content in ("building", "decor", "detail") and (photo.face_boxes or photo.people):
+        return "this slot is for the place or an object, not a person"
+    if slot.fold_u is not None and photo.face_boxes:
+        from .slot_mask import face_on_fold
+
+        crop = mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]])
+        if crop and face_on_fold(photo.face_boxes, crop, slot.fold_u):
+            return "a face sits on the fold"
     if photo.eyes_closed:
         return "eyes closed or a face is not sharp"
     return None
@@ -292,6 +318,8 @@ def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
         score += 10
     if slot.avoid_shot and photo.shot_type == slot.avoid_shot:
         score -= 30
+    if slot.chapter and photo.chapter:
+        score += 220 if slot.chapter == photo.chapter else -90
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:
@@ -373,9 +401,69 @@ def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
     return pairs
 
 
+def _norm_rect(slot: SlotIn, x0: float, y0: float, bw: float, bh: float) -> list[list[float]]:
+    return [
+        [(slot.x_pct - x0) / bw, (slot.y_pct - y0) / bh],
+        [(slot.x_pct + slot.w_pct - x0) / bw, (slot.y_pct - y0) / bh],
+        [(slot.x_pct + slot.w_pct - x0) / bw, (slot.y_pct + slot.h_pct - y0) / bh],
+        [(slot.x_pct - x0) / bw, (slot.y_pct + slot.h_pct - y0) / bh],
+    ]
+
+
+def fuse_compound_groups(slots: list[SlotIn]) -> tuple[list[SlotIn], dict[str, list[str]]]:
+    """One photo for a joined group. Subtract parts cut the visible mask. Other groups stay separate."""
+    from .slot_mask import fold_u as page_fold
+
+    grouped: dict[str, list[SlotIn]] = {}
+    rest: list[SlotIn] = []
+    for slot in slots:
+        if slot.compound_group and slot.compound_fill == "one_photo":
+            grouped.setdefault(slot.compound_group, []).append(slot)
+        else:
+            rest.append(slot)
+    members: dict[str, list[str]] = {}
+    for items in grouped.values():
+        adds = [s for s in items if s.compound_op != "subtract"] or items
+        host = min(adds, key=lambda s: s.order)
+        saved = [(s.x_pct, s.y_pct, s.w_pct, s.h_pct, s.compound_op) for s in items]
+        add_boxes = [box for box in saved if box[4] != "subtract"] or saved
+        x0 = min(box[0] for box in add_boxes)
+        y0 = min(box[1] for box in add_boxes)
+        x1 = max(box[0] + box[2] for box in add_boxes)
+        y1 = max(box[1] + box[3] for box in add_boxes)
+        bw, bh = max(x1 - x0, 0.1), max(y1 - y0, 0.1)
+        host.x_pct, host.y_pct, host.w_pct, host.h_pct = x0, y0, bw, bh
+        host.aspect = (bw / bh) * (28 / 15)
+        host.fold_u = page_fold(x0, bw)
+        host.mask = {
+            "kind": "compound",
+            "points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            "parts": [
+                {
+                    "op": "subtract" if op == "subtract" else "add",
+                    "points": [
+                        [(x - x0) / bw, (y - y0) / bh],
+                        [(x + w - x0) / bw, (y - y0) / bh],
+                        [(x + w - x0) / bw, (y + h - y0) / bh],
+                        [(x - x0) / bw, (y + h - y0) / bh],
+                    ],
+                }
+                for x, y, w, h, op in saved
+            ],
+        }
+        for other in adds:
+            host.required |= set(other.required)
+            host.names.update(other.names)
+        members[host.id] = [s.id for s in items if s.id != host.id]
+        rest.append(host)
+    return rest, members
+
+
 def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
     """One global assignment. Photos are never reused."""
-    slots = sorted(slots, key=lambda s: s.order)
+    from .story_order import chapter_index
+
+    slots = sorted(slots, key=lambda s: (chapter_index(s.chapter), s.order))
     usable = [p for p in photos if not p.culled and not p.corrupt]
     # Column per photo plus one "leave empty" column.
     width = len(usable) + 1

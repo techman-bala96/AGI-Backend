@@ -36,6 +36,8 @@ from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
 from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
+from .slot_mask import fold_u as _page_fold
+from .story_order import chapter_of
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
 from ..worker import celery_app
 
@@ -480,9 +482,19 @@ class AlbumWorkflowService:
                         max_count=max_c,
                         aspect=(width / height) * (28 / 15),
                         optional=bool(ins.get("optional")),
-                        shot_type=str(ins.get("scene_type") or ""),
+                        shot_type=str(ins.get("shot_type") or ins.get("scene_type") or ""),
                         mask=ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
+                        chapter=str(ins.get("chapter") or ""),
+                        content=str(ins.get("content_type") or ("detail" if ins.get("shot_type") == "detail" else "people")),
+                        fold_u=_page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
                         order=order,
+                        x_pct=float(slot.x_pct or 0),
+                        y_pct=float(slot.y_pct or 0),
+                        w_pct=float(slot.width_pct or 0),
+                        h_pct=float(slot.height_pct or 0),
+                        compound_group=str(ins.get("compound_group") or ""),
+                        compound_fill=str(ins.get("compound_fill") or ""),
+                        compound_op=str(ins.get("compound_op") or "add"),
                     )
                 )
                 slot_by_key[str(slot.id)] = slot
@@ -576,7 +588,7 @@ class AlbumWorkflowService:
         from sqlalchemy import select
 
         from ..models.models import Image
-        from .fill_assign import PhotoIn, SlotIn, assign, crop_containing, protected_box
+        from .fill_assign import PhotoIn, SlotIn, assign, crop_containing, fuse_compound_groups, protected_box
         from .photo_assess import assess_bytes, group_duplicates
 
         images = list(
@@ -697,9 +709,19 @@ class AlbumWorkflowService:
                     max_count=max_c,
                     aspect=aspect,
                     optional=bool(ins.get("optional")),
-                    shot_type=str(ins.get("scene_type") or ""),
+                    shot_type=str(ins.get("shot_type") or ins.get("scene_type") or ""),
                     mask=ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
+                    chapter=str(ins.get("chapter") or ""),
+                    content=str(ins.get("content_type") or ("detail" if ins.get("shot_type") == "detail" else "people")),
+                    fold_u=_page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
                     order=order,
+                    x_pct=float(slot.x_pct or 0),
+                    y_pct=float(slot.y_pct or 0),
+                    w_pct=width,
+                    h_pct=float(slot.height_pct or 0),
+                    compound_group=str(ins.get("compound_group") or ""),
+                    compound_fill=str(ins.get("compound_fill") or ""),
+                    compound_op=str(ins.get("compound_op") or "add"),
                 )
             )
             slot_by_key[str(slot.id)] = slot
@@ -722,6 +744,8 @@ class AlbumWorkflowService:
                     low_res=bool(meta.get("low_res")),
                     eyes_closed=bool(meta.get("eyes_closed")),
                     shot_type="group" if len(boxes) >= 3 else "couple" if len(boxes) == 2 else "portrait" if boxes else "detail",
+                    chapter=chapter_of(img.filename),
+                    taken_at=str(meta.get("taken_at") or ""),
                 )
             )
         names = {
@@ -731,6 +755,7 @@ class AlbumWorkflowService:
         switched = await self._switch_to_full_cover(album_id, by_role, names, photos)
         if switched:
             needs, slot_by_key = await self._needs_for_album(album_id, by_role, idents)
+        needs, compound_members = fuse_compound_groups(needs)
         placements = assign(needs, photos)
         note = ""
         for place in placements:
@@ -739,6 +764,16 @@ class AlbumWorkflowService:
                 continue
             ins = dict(slot.instructions or {})
             ins["fill"] = {"match": place.match, "missing": place.missing, "warning": place.warning}
+            need = next((n for n in needs if n.id == place.slot_id), None)
+            if need and need.compound_group:
+                ins["mask"] = need.mask
+                slot.x_pct, slot.y_pct = need.x_pct, need.y_pct
+                slot.width_pct, slot.height_pct = need.w_pct, need.h_pct
+                for member_id in compound_members.get(place.slot_id, []):
+                    member = slot_by_key.get(member_id)
+                    if member:
+                        member.image_id = None
+                        member.status = "HIDDEN"
             slot.instructions = ins
             if place.photo_id:
                 slot.image_id = int(place.photo_id)
@@ -748,10 +783,11 @@ class AlbumWorkflowService:
                 boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
                 need = next(n for n in needs if n.id == place.slot_id)
                 points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
-                if points and boxes:
+                parts = (need.mask or {}).get("parts") if isinstance(need.mask, dict) else None
+                if (points or parts) and boxes:
                     from .fill_assign import mask_safe_crop
 
-                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points)
+                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
                 else:
                     box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
                     crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None

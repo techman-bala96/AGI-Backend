@@ -150,9 +150,21 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                             instructions = slot.instructions if isinstance(slot.instructions, dict) else {}
                             mask = instructions.get("mask") if isinstance(instructions.get("mask"), dict) else {}
                             points = mask.get("points") if isinstance(mask.get("points"), list) else None
-                            if points and len(points) >= 3:
+                            parts = mask.get("parts") if isinstance(mask.get("parts"), list) else None
+                            if parts or (points and len(points) >= 3):
                                 alpha = PILImage.new("L", (w, h), 0)
-                                ImageDraw.Draw(alpha).polygon([(float(p[0]) * w, float(p[1]) * h) for p in points], fill=255)
+                                pen = ImageDraw.Draw(alpha)
+                                if parts:
+                                    for part in parts:
+                                        if part.get("op") == "subtract":
+                                            continue
+                                        pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in part.get("points") or []], fill=255)
+                                    for part in parts:
+                                        if part.get("op") != "subtract":
+                                            continue
+                                        pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in part.get("points") or []], fill=0)
+                                else:
+                                    pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in points], fill=255)
                                 photo.putalpha(alpha)
                                 page.paste(photo, (x, y), photo)
                             else:
@@ -162,12 +174,15 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
 
                             slot_jpeg = BytesIO()
                             photo.convert("RGB").save(slot_jpeg, format="JPEG", quality=90)
+                            from .slot_mask import fold_u as page_fold
+
                             problems = audit_placed_slot(
                                 slot_jpeg.getvalue(),
-                                shot=str(instructions.get("scene_type") or ""),
+                                shot=str(instructions.get("shot_type") or instructions.get("scene_type") or ""),
                                 min_faces=int(instructions.get("min_faces") or 0),
                                 max_faces=int(instructions.get("max_faces") if instructions.get("max_faces") is not None else 99),
                                 mask_points=points,
+                                fold_u=page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
                             )
                             if problems:
                                 raise RuntimeError(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))

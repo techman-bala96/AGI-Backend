@@ -6,7 +6,15 @@ import io
 from PIL import Image
 
 
-def audit_placed_slot(jpeg: bytes, *, shot: str, min_faces: int, max_faces: int, mask_points: list | None = None) -> list[str]:
+def audit_placed_slot(
+    jpeg: bytes,
+    *,
+    shot: str,
+    min_faces: int,
+    max_faces: int,
+    mask_points: list | None = None,
+    fold_u: float | None = None,
+) -> list[str]:
     """Return problems. Empty means the crop kept the people whole."""
     from .face_detect import detect_faces
 
@@ -37,6 +45,18 @@ def audit_placed_slot(jpeg: bytes, *, shot: str, min_faces: int, max_faces: int,
         if h < 0.08 and shot in ("portrait", "couple"):
             problems.append("the face is a sliver, not the subject of this slot")
             break
+        if y - 0.5 * h < 0.03:
+            problems.append("the hair is cut by the frame")
+            break
+        if x - 0.08 * w < 0.015 or x + w + 0.08 * w > 0.985:
+            problems.append("an ear is cut by the frame")
+            break
+    if fold_u is not None:
+        for face in subjects[:2]:
+            centre = face["x"] + face["width"] / 2
+            if abs(centre - fold_u) <= 0.08:
+                problems.append("a face sits on the fold")
+                break
     count = len(subjects)
     if shot == "portrait" and count < 1:
         problems.append(f"portrait slot shows {count} faces, expected 1")

@@ -59,6 +59,12 @@ def normalize_slot_brief(raw: dict[str, Any] | None) -> dict[str, Any]:
         "free_text": (str(raw["free_text"]).strip() if raw.get("free_text") else None),
         "raw_layer_name": raw.get("raw_layer_name"),
         "source": raw.get("source") or "atu",
+        "requirement": (str(raw["requirement"]).strip().lower() if raw.get("requirement") else None),
+        "shot_type": (str(raw["shot_type"]).strip().lower() if raw.get("shot_type") else None),
+        "content_type": (str(raw["content_type"]).strip().lower() if raw.get("content_type") else None),
+        "compound_group": (str(raw["compound_group"]).strip() if raw.get("compound_group") else None),
+        "compound_fill": (str(raw["compound_fill"]).strip().lower() if raw.get("compound_fill") else None),
+        "compound_op": (str(raw["compound_op"]).strip().lower() if raw.get("compound_op") else None),
     }
 
 
@@ -147,6 +153,12 @@ def build_slot_instructions(
         "max_faces": brief.get("max_faces"),
         "pose_type": brief.get("pose_type"),
         "required_objects": list(brief.get("required_objects") or []),
+        "requirement": brief.get("requirement"),
+        "shot_type": brief.get("shot_type"),
+        "content_type": brief.get("content_type"),
+        "compound_group": brief.get("compound_group"),
+        "compound_fill": brief.get("compound_fill"),
+        "compound_op": brief.get("compound_op"),
         "convention_version": "atu-slot-brief-v1",
     }
 
