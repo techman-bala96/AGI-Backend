@@ -156,7 +156,15 @@ class ExportService:
             scale = 1.0
         resize_w = max(1, int(slot_w_px * scale))
         resize_h = max(1, int(slot_h_px * scale))
-        img.resize(resize_w, resize_h)
+        if cd.get("fit") == "contain" and img.width and img.height:
+            # Whole photograph on the page paper: never stretched, never a person cut.
+            fit = min(resize_w / img.width, resize_h / img.height)
+            inner_w, inner_h = max(1, int(img.width * fit)), max(1, int(img.height * fit))
+            img.resize(inner_w, inner_h)
+            slot_x += (resize_w - inner_w) // 2
+            slot_y += (resize_h - inner_h) // 2
+        else:
+            img.resize(resize_w, resize_h)
         if slot.rotation:
             try:
                 img.rotate(float(slot.rotation))

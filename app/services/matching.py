@@ -285,6 +285,16 @@ def _score_image(
     return min(1.0, score)
 
 
+def _window_for(image, slot_aspect: float):
+    """Head-and-shoulders-safe crop for this photograph in this window, or None."""
+    meta = image.technical_metadata or {}
+    return smart_crop_service.calculate_crop(
+        {"width": image.width or meta.get("width", 1), "height": image.height or meta.get("height", 1)},
+        [f.bounding_box for f in (image.faces or []) if getattr(f, "bounding_box", None)],
+        slot_aspect,
+    )
+
+
 class SlotMatchingService:
     @staticmethod
     async def match_slots(album_id: int, repo: SlotMatchingRepository):
@@ -348,6 +358,7 @@ class SlotMatchingService:
             best_image = None
             best_score = -1.0
             slot_aspect = _slot_aspect(slot)
+            uncut_fallback = (None, -1.0)
 
             ranker = get_ranker()
             rule_or_default = rule or _DefaultRule()
@@ -374,6 +385,11 @@ class SlotMatchingService:
                 if prior_uses > 0:
                     sc *= penalty ** prior_uses
                 if sc > best_score:
+                    if _window_for(img, slot_aspect) is None:
+                        # This photograph cannot fill this window without cutting a person.
+                        if sc > uncut_fallback[1]:
+                            uncut_fallback = (img, sc)
+                        continue
                     best_score = sc
                     best_image = img
 
@@ -394,7 +410,7 @@ class SlotMatchingService:
                     sc = _score_image(img, rule, identity_embeddings, identities, slot) * 0.85
                     if prior_uses > 0:
                         sc *= penalty ** prior_uses
-                    if sc > best_score:
+                    if sc > best_score and _window_for(img, slot_aspect) is not None:
                         best_score = sc
                         best_image = img
 
@@ -409,18 +425,25 @@ class SlotMatchingService:
                 slot.status = "AUTO_FILLED"
                 used_image_counts[best_image.id] = used_image_counts.get(best_image.id, 0) + 1
                 filled += 1
-                face_bboxes = [f.bounding_box for f in best_image.faces]
-                meta = best_image.technical_metadata or {}
-                crop_region = smart_crop_service.calculate_crop(
-                    {
-                        "width": best_image.width or meta.get("width", 1),
-                        "height": best_image.height or meta.get("height", 1),
-                    },
-                    face_bboxes,
-                    slot_aspect,
-                )
                 slot.crop_data = {
-                    "crop_region": crop_region,
+                    "crop_region": _window_for(best_image, slot_aspect),
+                    "scale": 1.0,
+                    "offset_x": 0.0,
+                    "offset_y": 0.0,
+                    "rotation": 0.0,
+                }
+            elif uncut_fallback[0] is not None:
+                # Only photographs that would be cut fit this rule: show one whole on calm
+                # paper (contain) and send the window to manual review instead of slicing anyone.
+                img = uncut_fallback[0]
+                slot.image_id = img.id
+                slot.score = uncut_fallback[1]
+                slot.status = "FLAGGED"
+                used_image_counts[img.id] = used_image_counts.get(img.id, 0) + 1
+                slot.crop_data = {
+                    "crop_region": [0.0, 0.0, 1.0, 1.0],
+                    "fit": "contain",
+                    "review_reason": "no window of this shape keeps every head and shoulder whole",
                     "scale": 1.0,
                     "offset_x": 0.0,
                     "offset_y": 0.0,
