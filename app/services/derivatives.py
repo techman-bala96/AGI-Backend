@@ -16,8 +16,27 @@ def content_hash(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def open_rgb(payload: bytes) -> Image.Image:
+    """Open a JPEG, PNG, TIFF, or a camera RAW file. RAW needs rawpy."""
+    try:
+        return Image.open(io.BytesIO(payload)).convert("RGB")
+    except Exception:
+        try:
+            import rawpy
+        except ImportError as exc:
+            raise RuntimeError("This file is not a JPEG, PNG, or TIFF, and rawpy is not installed.") from exc
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".dng") as handle:
+            handle.write(payload)
+            handle.flush()
+            with rawpy.imread(handle.name) as raw:
+                rgb = raw.postprocess()
+        return Image.fromarray(rgb)
+
+
 def make_proxy(payload: bytes, *, long_side: int = PROXY_LONG_SIDE) -> bytes:
-    image = Image.open(io.BytesIO(payload)).convert("RGB")
+    image = open_rgb(payload)
     image.thumbnail((long_side, long_side), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
     image.save(buffer, "JPEG", quality=85)

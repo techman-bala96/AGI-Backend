@@ -86,7 +86,24 @@ def psd_members(named_payloads: list[tuple[str, bytes]]) -> list[tuple[str, byte
             raise HTTPException(status_code=400, detail=f"{filename} is not a PSD or a zip of PSDs")
     if not out:
         raise HTTPException(status_code=400, detail="Upload at least one PSD")
-    return out
+    seen: dict[str, bytes] = {}
+    for name, payload in out:
+        previous = seen.get(name)
+        if previous is None:
+            seen[name] = payload
+            continue
+        if previous != payload:
+            raise HTTPException(status_code=409, detail=f"{name} is uploaded twice with different contents")
+    return list(seen.items())
+
+
+def publish_block_reason(statuses: list[str]) -> str | None:
+    """A set can be published only when every file was accepted and at least one exists."""
+    accepted = [status for status in statuses if status == "accepted"]
+    rejected = [status for status in statuses if status != "accepted"]
+    if not accepted or rejected:
+        return "Publish requires every PSD to be accepted and at least one template"
+    return None
 
 
 def choose_template_source(published_sets: list, builtin: list) -> tuple[str, list]:
@@ -177,13 +194,10 @@ class TemplateSetService:
     async def set_status(self, set_id: int, status: str) -> dict:
         row = await self._require(set_id)
         if status == "published":
+            reason = publish_block_reason([item.status for item in row.files or []])
+            if reason:
+                raise HTTPException(status_code=409, detail=reason)
             accepted = [item for item in row.files or [] if item.status == "accepted"]
-            rejected = [item for item in row.files or [] if item.status != "accepted"]
-            if not accepted or rejected:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Publish requires every PSD to be accepted and at least one template",
-                )
             from .slot_rules import file_slot_views, sentences_for
 
             rule_problems = []

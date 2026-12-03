@@ -2,8 +2,17 @@
 Render & Export: 16-bit pipeline, 300 DPI TIFF/PDF, S3 output.
 Uses Slot x_pct, width_pct, etc.; album.background_config, album.album_size (inches); Wand 16-bit.
 """
-from wand.image import Image as WandImage
-from wand.color import Color
+try:
+    from wand.image import Image as WandImage
+    from wand.color import Color
+except ImportError:  # ImageMagick is optional for the API process; print PDF still has a PIL path.
+    WandImage = None
+    Color = None
+
+
+def _require_wand() -> None:
+    if WandImage is None or Color is None:
+        raise RuntimeError("ImageMagick is not installed, so the 300 dpi Wand export cannot run.")
 from ..repositories.export_repository import ExportRepository, SqlAlchemyExportRepository
 from .storage import storage_service
 from .color_icc import apply_icc_to_tiff_blob
@@ -159,6 +168,7 @@ class ExportService:
 
     @staticmethod
     async def render_album_pdf(album_id: int, repo: ExportRepository):
+        _require_wand()
         album = await repo.get_album(album_id)
         if not album:
             raise ValueError("Album not found")
@@ -215,6 +225,7 @@ class ExportService:
         """
         Synchronous render for Celery: load album/sheets/slots from DB, render to TIFF + PDF, upload to S3, update RenderJob.
         """
+        _require_wand()
         from ..db.session import AsyncSessionLocal
         import asyncio
         from datetime import datetime
