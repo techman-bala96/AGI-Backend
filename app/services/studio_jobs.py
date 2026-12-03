@@ -92,6 +92,20 @@ def _apply_edit(img, edit: dict | None):
     return im
 
 
+def _print_px(album) -> tuple[int, int]:
+    """300 dpi page. 15x28 landscape is 28in wide by 15in tall."""
+    raw = str(getattr(album, "album_size", None) or "15x28").lower().replace("×", "x").replace(" ", "")
+    parts = raw.split("x")
+    try:
+        a, b = float(parts[0]), float(parts[1])
+    except Exception:
+        a, b = 15.0, 28.0
+    short, long_side = (a, b) if a <= b else (b, a)
+    landscape = str(getattr(album, "orientation", None) or "LANDSCAPE").upper().startswith("LAND")
+    width_in, height_in = (long_side, short) if landscape else (short, long_side)
+    return int(round(width_in * 300)), int(round(height_in * 300))
+
+
 async def render_album_pdf(album_id: int, job_id: int) -> None:
     from PIL import Image as PILImage, ImageDraw
 
@@ -109,15 +123,22 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                     select(Sheet).where(Sheet.album_id == album_id).order_by(Sheet.order).options(selectinload(Sheet.slots))
                 )
             ).scalars().unique().all()
+            page_w, page_h = _print_px(album)
+            preview_dir = Path(__file__).resolve().parent.parent / "static" / "drive"
             pages = []
             for sheet in sheets:
-                page = PILImage.new("RGB", (1680, 900), (243, 238, 230))
+                page = PILImage.new("RGB", (page_w, page_h), (243, 238, 230))
+                preview_name = str((sheet.layout_json or {}).get("preview_url") or "").rsplit("/", 1)[-1]
+                preview_path = preview_dir / preview_name
+                if preview_name and preview_path.is_file():
+                    bg = PILImage.open(preview_path).convert("RGB").resize((page_w, page_h))
+                    page.paste(bg, (0, 0))
                 draw = ImageDraw.Draw(page)
                 for slot in sheet.slots or []:
-                    x = int((slot.x_pct or 0) / 100 * 1680)
-                    y = int((slot.y_pct or 0) / 100 * 900)
-                    w = max(1, int((slot.width_pct or 0) / 100 * 1680))
-                    h = max(1, int((slot.height_pct or 0) / 100 * 900))
+                    x = int((slot.x_pct or 0) / 100 * page_w)
+                    y = int((slot.y_pct or 0) / 100 * page_h)
+                    w = max(1, int((slot.width_pct or 0) / 100 * page_w))
+                    h = max(1, int((slot.height_pct or 0) / 100 * page_h))
                     if slot.image_id:
                         img_row = await session.get(Image, slot.image_id)
                         if img_row and storage_service.exists(img_row.storage_path):
@@ -131,7 +152,7 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                     draw.rectangle([x, y, x + w, y + h], outline=(80, 70, 60))
                 pages.append(page)
             if not pages:
-                pages.append(PILImage.new("RGB", (1680, 900), (243, 238, 230)))
+                pages.append(PILImage.new("RGB", (page_w, page_h), (243, 238, 230)))
             key = storage_service.key_render(album_id, job_id, "album.pdf")
             from io import BytesIO
             buf = BytesIO()

@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from ...api.deps import CurrentUserOptional, get_album_crud_service, get_album_workflow_service
+from ...api.deps import CurrentUser, CurrentUserOptional, get_album_crud_service, get_album_workflow_service
 from ...core.pii_encryption import decrypt_pii
 from ...schemas.album import (
     AlbumCreate,
@@ -315,23 +315,26 @@ async def list_render_jobs(
 
 @router.get("/dashboard/in-progress", response_model=list[DashboardAlbumSummary])
 async def dashboard_in_progress(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_in_progress()
+    return await svc.dashboard_in_progress(current_user.id)
 
 
 @router.get("/dashboard/completed", response_model=list[DashboardAlbumSummary])
 async def dashboard_completed(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_completed()
+    return await svc.dashboard_completed(current_user.id)
 
 
 @router.get("/dashboard/failed", response_model=list[DashboardAlbumSummary])
 async def dashboard_failed(
+    current_user: CurrentUser,
     svc: AlbumWorkflowService = Depends(get_album_workflow_service),
 ):
-    return await svc.dashboard_failed()
+    return await svc.dashboard_failed(current_user.id)
 
 
 @router.post("/{album_id}/export")

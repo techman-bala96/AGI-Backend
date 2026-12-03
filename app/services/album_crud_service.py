@@ -17,6 +17,7 @@ from .catalog_slots import (
     style_matches_look,
     template_style,
 )
+from .drive_catalog import atu_size_is_real, drive_for_filters
 
 
 class AlbumNotFoundError(Exception):
@@ -129,8 +130,11 @@ class AlbumCrudService:
                 templates = [
                     t for t in broader if norm_orientation(t.get("orientation")) == wanted
                 ]
-        except Exception as exc:
-            raise AtuIntegrationError(str(exc)) from exc
+        except Exception:
+            # ATU is optional until the 50-library is deployed. The Drive pack still serves.
+            templates = []
+
+        templates = [t for t in templates if atu_size_is_real(t.get("sheet_size"))]
 
         recognizable = any(look_bucket(template_style(t)) != "other" for t in templates)
         filtered: list[dict] = []
@@ -212,4 +216,6 @@ class AlbumCrudService:
                     slots=compact,
                 )
             )
-        return out
+        if out:
+            return out
+        return drive_for_filters(orientation=wanted, sheet_size=explicit_size, look=look)

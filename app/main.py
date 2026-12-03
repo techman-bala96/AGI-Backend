@@ -6,6 +6,8 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
@@ -140,6 +142,9 @@ app.include_router(slot_rules.router, prefix=f"{settings.API_V1_STR}/slot-rules"
 app.include_router(slot_assignments.router, prefix=f"{settings.API_V1_STR}/slot-assignments", tags=["slot-assignments"])
 app.include_router(role_packs.router, prefix=f"{settings.API_V1_STR}/role-packs", tags=["role-packs"])
 app.include_router(studio.router, prefix=settings.API_V1_STR, tags=["studio"])
+_drive_dir = Path(__file__).resolve().parent / "static" / "drive"
+_drive_dir.mkdir(parents=True, exist_ok=True)
+app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_drive_dir), name="drive-previews")
 
 
 @app.get("/")

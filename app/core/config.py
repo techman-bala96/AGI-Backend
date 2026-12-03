@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # Print locks for the studio. Catalog cards are not invented to match these.
     PRINT_DPI: int = 300
     PRINT_BIT_DEPTH: int = 16
+    # Comma-separated real sheet sizes, or * once the 50-per-category library is live.
+    # Until then only the 15×28 Drive pack is real; 12×30 / 12×36 are placeholders.
+    CATALOG_REAL_SIZES: str = "15x28"
 
     class Config:
         case_sensitive = True

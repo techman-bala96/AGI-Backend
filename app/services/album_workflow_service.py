@@ -90,15 +90,23 @@ class AlbumWorkflowService:
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise HTTPException(status_code=404, detail="Album not found")
-        if not payload.template_id.startswith("atu:"):
-            raise HTTPException(status_code=400, detail="Only ATU templates are supported in this flow")
-        atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
-        if not atu_template_id:
-            raise HTTPException(status_code=400, detail="Invalid ATU template id")
-        try:
-            atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
+        if payload.template_id.startswith("drive:"):
+            from .drive_catalog import drive_detail
+
+            atu_template = drive_detail(payload.template_id)
+            if not atu_template:
+                raise HTTPException(status_code=404, detail="Drive template not found")
+            atu_template_id = payload.template_id
+        elif payload.template_id.startswith("atu:"):
+            atu_template_id = payload.template_id.split("atu:", 1)[1].strip()
+            if not atu_template_id:
+                raise HTTPException(status_code=400, detail="Invalid ATU template id")
+            try:
+                atu_template = await asyncio.to_thread(atu_get_template, atu_template_id)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Failed to fetch ATU template: {exc}") from exc
+        else:
+            raise HTTPException(status_code=400, detail="Unknown template id")
 
         canvas_w = float(atu_template.get("canvas_width") or 1) or 1
         canvas_h = float(atu_template.get("canvas_height") or 1) or 1
@@ -144,7 +152,11 @@ class AlbumWorkflowService:
         await self._templates.add_template(template)
         await self._templates.flush()
         for order, (sheet_index, frames) in enumerate(sheet_defs):
-            layout = {"frames": frames, "sheet_index": sheet_index}
+            layout = {
+                "frames": frames,
+                "sheet_index": sheet_index,
+                "preview_url": atu_template.get("preview_url"),
+            }
             await self._templates.add_template_sheet(
                 TemplateSheet(template_id=template.id, sheet_index=sheet_index, layout_json=layout)
             )
@@ -487,7 +499,7 @@ class AlbumWorkflowService:
     async def list_render_jobs(self, album_id: int) -> list[RenderJob]:
         return await self._render_jobs.list_by_album_desc(album_id)
 
-    async def dashboard_in_progress(self) -> list[DashboardAlbumSummary]:
+    async def dashboard_in_progress(self, user_id: int) -> list[DashboardAlbumSummary]:
         # AUTO_FILLED must appear here: it is post-fill but pre-READY, so
         # omitting it drops albums from the dashboard after generate.
         statuses = (
@@ -500,7 +512,7 @@ class AlbumWorkflowService:
             "QUEUED",
             "PROCESSING",
         )
-        albums = await self._albums.list_by_statuses(statuses)
+        albums = await self._albums.list_by_statuses(statuses, user_id)
         return [
             DashboardAlbumSummary(
                 id=a.id,
@@ -514,8 +526,8 @@ class AlbumWorkflowService:
             for a in albums
         ]
 
-    async def dashboard_completed(self) -> list[DashboardAlbumSummary]:
-        albums = await self._albums.list_by_status("READY")
+    async def dashboard_completed(self, user_id: int) -> list[DashboardAlbumSummary]:
+        albums = await self._albums.list_by_status("READY", user_id)
         out: list[DashboardAlbumSummary] = []
         for a in albums:
             job = await self._render_jobs.latest_completed_for_album(a.id)
@@ -533,8 +545,8 @@ class AlbumWorkflowService:
             )
         return out
 
-    async def dashboard_failed(self) -> list[DashboardAlbumSummary]:
-        albums = await self._albums.list_by_status("FAILED")
+    async def dashboard_failed(self, user_id: int) -> list[DashboardAlbumSummary]:
+        albums = await self._albums.list_by_status("FAILED", user_id)
         return [
             DashboardAlbumSummary(
                 id=a.id,
