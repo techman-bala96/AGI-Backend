@@ -4,8 +4,10 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
@@ -22,6 +24,7 @@ from .api.v1 import (
     film_bridge,
     render,
     slot_rules,
+    studio,
     studio_uploads,
     template_sets,
     templates,
@@ -128,6 +131,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["ETag", "x-etag"],
 )
 
 
@@ -164,6 +168,10 @@ app.include_router(
     prefix=f"{settings.API_V1_STR}/admin/template-sets",
     tags=["admin-template-sets"],
 )
+app.include_router(studio.router, prefix=settings.API_V1_STR, tags=["studio"])
+_drive_dir = Path(__file__).resolve().parent / "static" / "drive"
+_drive_dir.mkdir(parents=True, exist_ok=True)
+app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_drive_dir), name="drive-previews")
 
 
 @app.get("/")

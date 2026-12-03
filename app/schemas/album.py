@@ -50,7 +50,10 @@ class AlbumUpdate(BaseModel):
     title: Optional[str] = None
     sheet_count: Optional[int] = None
     album_size: Optional[str] = None
-    style_family: Optional[str] = None
+    orientation: Optional[str] = None
+    bit_depth: Optional[int] = None
+    event_type_id: Optional[int] = None
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid | both
     template_set_id: Optional[int] = None
     background_config: Optional[Dict[str, Any]] = None
     status: Optional[str] = None
@@ -61,6 +64,7 @@ class AlbumResponse(AlbumBase):
     status: str
     template_id: Optional[int] = None
     template_set_id: Optional[int] = None
+    style_family: Optional[str] = None
     background_config: Optional[Dict] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
@@ -104,25 +108,32 @@ class TemplateSheetResponse(BaseModel):
         from_attributes = True
 
 # ----- Available templates (for selection) -----
-class CatalogSlotResponse(BaseModel):
+class CatalogSlotContent(BaseModel):
+    """Per-slot content and blank-layout window geometry from the template catalog."""
     slot_id: str
-    x_pct: float
-    y_pct: float
-    width_pct: float
-    height_pct: float
+    x_pct: float = 0
+    y_pct: float = 0
+    width_pct: float = 0
+    height_pct: float = 0
     z_index: int = 0
     instruction_text: Optional[str] = None
-    must_include_roles: Optional[List[str]] = None
-    must_exclude_roles: Optional[List[str]] = None
+    sheet_index: Optional[int] = None
+    sheet_kind: Optional[str] = None
+    must_include_roles: List[str] = []
+    must_exclude_roles: List[str] = []
     min_faces: Optional[int] = None
     max_faces: Optional[int] = None
     scene_type: Optional[str] = None
     chapter: Optional[str] = None
     pose_type: Optional[str] = None
-    required_objects: Optional[List[str]] = None
+    required_objects: List[str] = []
     requirement: Optional[str] = None
     shot_type: Optional[str] = None
     label: Optional[str] = None
+
+
+# Older name used when passing blank-layout windows through available-templates.
+CatalogSlotResponse = CatalogSlotContent
 
 
 class LayoutTextResponse(BaseModel):
@@ -144,18 +155,19 @@ class AvailableTemplateResponse(BaseModel):
     orientation: str
     version: str
     style_tags: Optional[List[str]] = None
-    # Gambit catalog fields (Traditional/Candid funnel) — optional until ATU tags packs
-    style_family: Optional[str] = None  # traditional | candid | traditional_candid
+    # Gambit catalog fields (Traditional/Candid funnel)
+    style_family: Optional[str] = None  # traditional | candid | traditional_candid | both
+    style_type: Optional[str] = None
+    event_type: Optional[str] = None
     sheet_size: Optional[str] = None
     resolution_dpi: Optional[int] = None
     bit_depth: Optional[int] = None
     color_mode: Optional[str] = None
-    event_type: Optional[str] = None
-    style_type: Optional[str] = None
+    sheet_count: Optional[int] = None
     canvas_width: Optional[int] = None
     canvas_height: Optional[int] = None
     # Blank layout: window geometry and title/folio placeholders. Sample photos are not part of the template.
-    slots: Optional[List[CatalogSlotResponse]] = None
+    slots: List[CatalogSlotContent] = []
     texts: Optional[List[LayoutTextResponse]] = None
 
 class SelectTemplateRequest(BaseModel):
@@ -192,6 +204,7 @@ class SlotAssignmentUpdate(BaseModel):
     crop_data: Optional[Dict] = None
     rotation: Optional[float] = None
     filter_data: Optional[Dict] = None
+    swap: bool = False
 
 class SheetResponse(BaseModel):
     id: int
@@ -251,6 +264,9 @@ class ImageMetadataCreate(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
     exif: Optional[Dict] = None
+
+class ImageEditUpdate(BaseModel):
+    edit_params: Optional[Dict[str, Any]] = None
 
 class ImageResponse(BaseModel):
     id: int

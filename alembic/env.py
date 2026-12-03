@@ -29,7 +29,7 @@ if config.config_file_name is not None:
 # Use sync URL for Alembic (replace asyncpg with psycopg2)
 target_url = settings.DATABASE_URL
 if "+asyncpg" in target_url:
-    target_url = target_url.replace("postgresql+asyncpg://", "postgresql://")
+    target_url = target_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
 config.set_main_option("sqlalchemy.url", target_url)
 
 

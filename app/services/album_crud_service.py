@@ -6,8 +6,24 @@ import asyncio
 from ..models.models import Album
 from ..repositories.album_repository import AlbumRepository
 from ..repositories.event_type_repository import EventTypeRepository
-from ..schemas.album import AlbumCreate, AlbumUpdate, AvailableTemplateResponse
+from ..schemas.album import (
+    AlbumCreate,
+    AlbumUpdate,
+    AvailableTemplateResponse,
+    CatalogSlotContent,
+    LayoutTextResponse,
+)
+from .atu_templates import get_template as atu_get_template
 from .atu_templates import list_templates as atu_list_templates
+from .catalog_slots import (
+    compact_slot,
+    look_bucket,
+    norm_orientation,
+    sheet_groups,
+    style_matches_look,
+    template_style,
+)
+from .drive_catalog import atu_size_is_real, drive_for_filters
 from .template_set_catalog import CategoryError, parse_category
 from .template_set_service import choose_template_source
 
@@ -28,50 +44,24 @@ class AtuIntegrationError(Exception):
         super().__init__(message)
 
 
-
-def _catalog_layout(t: dict):
-    from ..schemas.album import CatalogSlotResponse, LayoutTextResponse
-    canvas_w = float(t.get("canvas_width") or 1) or 1
-    canvas_h = float(t.get("canvas_height") or 1) or 1
-    slots = []
-    for idx, raw in enumerate(t.get("slots") or []):
-        brief = raw.get("slot_brief") or {}
-        bbox_n = raw.get("bbox_norm") or {}
-        bbox = raw.get("bbox") or {}
-        x = float(bbox_n.get("x", float(bbox.get("x", 0)) / canvas_w)) * 100.0
-        y = float(bbox_n.get("y", float(bbox.get("y", 0)) / canvas_h)) * 100.0
-        w = float(bbox_n.get("w", float(bbox.get("w", 0)) / canvas_w)) * 100.0
-        h = float(bbox_n.get("h", float(bbox.get("h", 0)) / canvas_h)) * 100.0
-        slots.append(CatalogSlotResponse(
-            slot_id=raw.get("slot_name") or f"slot_{idx}",
-            x_pct=x, y_pct=y, width_pct=w, height_pct=h,
-            z_index=int(raw.get("z_index", idx)),
-            instruction_text=raw.get("instruction_text"),
-            must_include_roles=brief.get("must_include_roles") or None,
-            must_exclude_roles=brief.get("must_exclude_roles") or None,
-            min_faces=brief.get("min_faces"),
-            max_faces=brief.get("max_faces"),
-            scene_type=brief.get("scene_type"),
-            chapter=brief.get("chapter"),
-            pose_type=brief.get("pose_type"),
-            required_objects=brief.get("required_objects") or None,
-            requirement=brief.get("requirement"),
-            shot_type=brief.get("shot_type"),
-            label=brief.get("label"),
-        ))
-    texts = []
-    for raw in t.get("texts") or []:
-        texts.append(LayoutTextResponse(
-            kind=raw.get("kind") or "title",
-            x_pct=float(raw.get("x_pct", 0)),
-            y_pct=float(raw.get("y_pct", 0)),
-            w_pct=float(raw.get("w_pct", 0)),
-            h_pct=float(raw.get("h_pct", 0)),
-            text=raw.get("text") or "",
-            sub=raw.get("sub") or "",
-            align=raw.get("align") or "center",
-        ))
-    return slots, texts
+def _layout_texts(raw: dict) -> list[LayoutTextResponse]:
+    texts: list[LayoutTextResponse] = []
+    for item in raw.get("texts") or []:
+        if not isinstance(item, dict):
+            continue
+        texts.append(
+            LayoutTextResponse(
+                kind=item.get("kind") or "title",
+                x_pct=float(item.get("x_pct", 0)),
+                y_pct=float(item.get("y_pct", 0)),
+                w_pct=float(item.get("w_pct", 0)),
+                h_pct=float(item.get("h_pct", 0)),
+                text=item.get("text") or "",
+                sub=item.get("sub") or "",
+                align=item.get("align") or "center",
+            )
+        )
+    return texts
 
 
 class AlbumCrudService:
@@ -124,10 +114,19 @@ class AlbumCrudService:
         style_family: str | None = None,
         style_type: str | None = None,
         sheet_size: str | None = None,
+        orientation: str | None = None,
         resolution_dpi: int | None = None,
         bit_depth: int | None = None,
         color_mode: str | None = None,
+        include_slots: bool = True,
     ) -> list[AvailableTemplateResponse]:
+        """List published admin sets first, then the live ATU catalog, then the Drive pack.
+
+        Page sizes and slot content come from whatever the catalog returns.
+        Look is applied here because ATU matches style_type exactly, while the
+        studio look is Traditional / Candid / Traditional+Candid (also called both).
+        Only an explicit size filter is sent to ATU so the UI can discover sizes.
+        """
         album = await self._albums.get_by_id(album_id)
         if not album:
             raise AlbumNotFoundError()
@@ -135,37 +134,60 @@ class AlbumCrudService:
         if not event:
             raise EventTypeNotFoundError()
 
-        effective_sheet_size = sheet_size or album.album_size
-        wanted_look = style_family or album.style_family
-        admin_sets = await self._published_sets(event.slug, wanted_look, album.orientation, effective_sheet_size)
+        wanted = norm_orientation(orientation or album.orientation)
+        explicit_size = sheet_size or None
+        look = style_family or album.style_family
+        admin_size = sheet_size or album.album_size
+        admin_sets = await self._published_sets(event.slug, look, wanted, admin_size)
         if admin_sets:
             source, rows = choose_template_source(admin_sets, [])
             return rows if source == "admin" else []
-        # Prefer explicit style_type; style_family is filtered in-process (ATU exact-matches style_type).
+
+        # Prefer explicit style_type; style_family is filtered in-process.
         atu_style = style_type if style_type and not style_family else None
 
         try:
             templates = await asyncio.to_thread(
                 atu_list_templates,
                 event_type=event.name,
-                orientation=album.orientation,
-                sheet_size=effective_sheet_size,
+                orientation=wanted,
+                sheet_size=explicit_size,
                 style_type=atu_style,
                 style_family=style_family,
                 resolution_dpi=resolution_dpi,
                 bit_depth=bit_depth,
                 color_mode=color_mode,
             )
-        except Exception as exc:
-            raise AtuIntegrationError(str(exc)) from exc
+            if not templates:
+                broader = await asyncio.to_thread(
+                    atu_list_templates,
+                    event_type=event.name,
+                    orientation=None,
+                    sheet_size=explicit_size,
+                    style_type=atu_style,
+                    style_family=style_family,
+                )
+                templates = [
+                    t for t in broader if norm_orientation(t.get("orientation")) == wanted
+                ]
+        except Exception:
+            # ATU is optional until the library is deployed. The Drive pack still serves.
+            templates = []
 
-        out: list[AvailableTemplateResponse] = []
+        templates = [t for t in templates if atu_size_is_real(t.get("sheet_size"))]
+
+        recognizable = any(look_bucket(template_style(t)) != "other" for t in templates)
+        filtered: list[dict] = []
         for t in templates:
-            raw_style = t.get("style_type")
-            family = t.get("style_family") or _derive_style_family(raw_style)
-            if style_family and not _matches_style_family(raw_style, style_family, explicit=family):
-                continue
-            # Soft-filter dpi / bit when ATU (or future fields) include them
+            style = template_style(t)
+            family = t.get("style_family") or _derive_style_family(style)
+            if look:
+                if _canonical_family(look) or _derive_style_family(look):
+                    if not _matches_style_family(style, look, explicit=family):
+                        if recognizable:
+                            continue
+                elif recognizable and not style_matches_look(style, look):
+                    continue
             t_dpi = t.get("resolution_dpi")
             t_bit = t.get("bit_depth")
             t_mode = t.get("color_mode")
@@ -175,31 +197,79 @@ class AlbumCrudService:
                 continue
             if color_mode and t_mode and str(t_mode).upper() != str(color_mode).upper():
                 continue
-            slots, texts = _catalog_layout(t)
+            filtered.append(t)
+
+        details: list[dict] = [{} for _ in filtered]
+        if include_slots and filtered:
+            async def _one(index: int, raw_id: str) -> None:
+                try:
+                    details[index] = await asyncio.to_thread(atu_get_template, raw_id)
+                except Exception:
+                    details[index] = {}
+
+            await asyncio.gather(
+                *[_one(i, str(t.get("id"))) for i, t in enumerate(filtered)]
+            )
+
+        out: list[AvailableTemplateResponse] = []
+        for t, detail in zip(filtered, details):
+            style = template_style(t)
+            family = t.get("style_family") or _derive_style_family(style) or look_bucket(style)
+            if family == "other":
+                family = style
+            payload = detail or t
+            canvas_w = float(payload.get("canvas_width") or t.get("canvas_width") or 0)
+            canvas_h = float(payload.get("canvas_height") or t.get("canvas_height") or 0)
+            raw_slots = []
+            if detail:
+                for group_index, slots, _sh in sheet_groups(detail):
+                    for slot in slots:
+                        if isinstance(slot, dict):
+                            slot = {**slot}
+                            brief = slot.get("slot_brief")
+                            if isinstance(brief, dict) and brief.get("sheet_index") is None:
+                                brief = {**brief, "sheet_index": group_index}
+                                slot["slot_brief"] = brief
+                            raw_slots.append(slot)
+            elif t.get("slots"):
+                raw_slots = [s for s in t.get("slots") if isinstance(s, dict)]
+            compact = [
+                CatalogSlotContent(**compact_slot(slot, canvas_w, canvas_h, i))
+                for i, slot in enumerate(raw_slots)
+            ]
+            texts = _layout_texts(payload) or _layout_texts(t)
+            sheet_count = None
+            if detail:
+                sheet_count = detail.get("sheet_count") or (
+                    len(detail.get("sheets") or []) or None
+                )
             out.append(
                 AvailableTemplateResponse(
                     id=f"atu:{t.get('id')}",
                     preview_image_url=t.get("preview_url"),
-                    min_sheets=1,
-                    max_sheets=999,
-                    orientation=t.get("orientation", album.orientation),
+                    min_sheets=int(sheet_count or 1),
+                    max_sheets=int(sheet_count or 1) if sheet_count else 999,
+                    orientation=norm_orientation(t.get("orientation") or wanted),
                     version="psd-blueprint-v1",
-                    style_tags=[raw_style] if raw_style else None,
+                    style_tags=[style] if style else None,
                     style_family=family,
-                    sheet_size=t.get("sheet_size") or effective_sheet_size,
-                    resolution_dpi=int(t_dpi) if t_dpi is not None else None,
-                    bit_depth=int(t_bit) if t_bit is not None else None,
-                    color_mode=t_mode,
-                    event_type=t.get("event_type"),
-                    style_type=raw_style,
-                    canvas_width=t.get("canvas_width"),
-                    canvas_height=t.get("canvas_height"),
-                    slots=slots or None,
+                    style_type=style,
+                    event_type=t.get("event_type") or event.name,
+                    sheet_size=t.get("sheet_size"),
+                    resolution_dpi=int(t["resolution_dpi"]) if t.get("resolution_dpi") is not None else None,
+                    bit_depth=int(t["bit_depth"]) if t.get("bit_depth") is not None else None,
+                    color_mode=t.get("color_mode"),
+                    sheet_count=int(sheet_count) if sheet_count else None,
+                    canvas_width=int(canvas_w) if canvas_w else None,
+                    canvas_height=int(canvas_h) if canvas_h else None,
+                    slots=compact,
                     texts=texts or None,
                 )
             )
-        source, rows = choose_template_source([], out)
-        return rows if source == "builtin" else []
+        if out:
+            source, rows = choose_template_source([], out)
+            return rows if source == "builtin" else out
+        return drive_for_filters(orientation=wanted, sheet_size=explicit_size, look=look)
 
     async def _published_sets(self, event_slug: str | None, look: str | None, orientation: str | None, size: str | None):
         if self._sets is None or not event_slug or not look or not orientation or not size:
@@ -273,7 +343,7 @@ def _derive_style_family(style_type: str | None) -> str | None:
         return "candid"
     if has_traditional:
         return "traditional"
-    return "candid"
+    return None
 
 
 def _matches_style_family(

@@ -30,7 +30,7 @@ def _orientation_to_atu(orientation: str) -> str:
 def list_templates(
     *,
     event_type: str,
-    orientation: str,
+    orientation: str | None = None,
     sheet_size: str | None = None,
     style_type: str | None = None,
     style_family: str | None = None,
@@ -39,10 +39,9 @@ def list_templates(
     color_mode: str | None = None,
 ) -> list[dict]:
     """Fetch ATU templates. Orientation, size, dpi, bit depth, and look are forwarded."""
-    query: dict[str, str] = {
-        "event_type": event_type,
-        "orientation": _orientation_to_atu(orientation),
-    }
+    query: dict[str, str] = {"event_type": event_type}
+    if orientation:
+        query["orientation"] = _orientation_to_atu(orientation)
     if sheet_size:
         query["sheet_size"] = sheet_size
     if style_type:

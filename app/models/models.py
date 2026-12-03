@@ -100,6 +100,7 @@ class Album(Base):
     bit_depth = Column(Integer, default=16)  # 8, 16, 32
     sheet_count = Column(Integer)
     album_size = Column(String, nullable=True)  # e.g. "8x10", "12x12" (inches)
+    style_family = Column(String, nullable=True)  # traditional | candid | both
     status = Column(String, default="CONFIGURING")  # CONFIGURING, CONFIGURING_TEMPLATE_SELECTED, READY_FOR_AUTO_FILL, AUTO_FILL_RUNNING, AUTO_FILLED, RENDER_RUNNING, READY, FAILED, QUEUED, PROCESSING
     template_id = Column(Integer, ForeignKey("templates.id"), nullable=True)
     template_set_id = Column(Integer, ForeignKey("template_sets.id"), nullable=True)
@@ -267,6 +268,7 @@ class Image(Base):
     status = Column(String, default="UPLOADED")  # UPLOADED, ANALYZED, ERROR
     cull_status = Column(String, nullable=True)  # active, culled (set by culling service)
     cluster_id = Column(Integer, nullable=True)
+    edit_params = Column(JSON, nullable=True)  # non-destructive photo editor
 
     album = relationship("Album", back_populates="images")
     faces = relationship("Face", back_populates="image")
@@ -310,3 +312,62 @@ class DetectedObject(Base):
     bounding_box = Column(JSON)
     
     image = relationship("Image", back_populates="objects")
+
+
+class FootageClip(Base):
+    __tablename__ = "footage_clips"
+    id = Column(Integer, primary_key=True, index=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    filename = Column(String, nullable=False)
+    storage_path = Column(String, nullable=False)
+    content_type = Column(String, nullable=True)
+    duration_sec = Column(Float, nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class SongTrack(Base):
+    __tablename__ = "song_tracks"
+    id = Column(Integer, primary_key=True, index=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    filename = Column(String, nullable=False)
+    storage_path = Column(String, nullable=False)
+    content_type = Column(String, nullable=True)
+    duration_sec = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class FilmEdit(Base):
+    __tablename__ = "film_edits"
+    id = Column(Integer, primary_key=True, index=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), unique=True, index=True)
+    timeline_json = Column(JSON, nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class FilmRenderJob(Base):
+    __tablename__ = "film_render_jobs"
+    id = Column(Integer, primary_key=True, index=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    status = Column(String, default="QUEUED")
+    progress = Column(Float, default=0)
+    error_message = Column(Text, nullable=True)
+    output_path = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class MultipartUpload(Base):
+    __tablename__ = "multipart_uploads"
+    id = Column(String, primary_key=True)
+    album_id = Column(Integer, ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    object_key = Column(String, nullable=False)
+    content_type = Column(String, nullable=True)
+    kind = Column(String, nullable=False)  # photo | footage | song
+    part_size = Column(Integer, nullable=False)
+    size_bytes = Column(Integer, nullable=True)
+    part_count = Column(Integer, nullable=False)
+    status = Column(String, default="OPEN")
+    s3_upload_id = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

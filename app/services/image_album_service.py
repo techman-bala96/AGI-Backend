@@ -7,9 +7,15 @@ from ..models.models import Image
 from ..repositories.album_repository import AlbumRepository
 from ..repositories.image_repository import ImageRepository
 from ..schemas.album import ImageMetadataCreate
-from ..services.photo_gate import assess_photo
 from ..services.storage import storage_service
 from ..worker import celery_app
+
+
+def _queue(task: str, args: list) -> None:
+    try:
+        celery_app.send_task(task, args=args, queue="ai-analysis")
+    except Exception:
+        return
 
 
 class ImageAlbumService:
@@ -40,49 +46,95 @@ class ImageAlbumService:
             exif=payload.exif,
             status="UPLOADED",
         )
-        await self._apply_gate(album_id, db_image, payload.s3_key)
+        self._score_image(db_image)
         await self._images.add(db_image)
+        await self._images.flush()
+        await self._regroup(album_id)
         await self._images.commit()
         await self._images.refresh(db_image)
-        try:
-            celery_app.send_task("preprocess_image", args=[db_image.id], queue="ai-analysis")
-        except Exception:
-            pass
+        _queue("preprocess_image", [db_image.id])
+        self._attach_preview(db_image)
         return db_image
 
-    async def _apply_gate(self, album_id: int, image: Image, object_key: str) -> None:
-        path = storage_service.local_path(object_key)
-        if path is None:
+    def _score_image(self, img: Image) -> None:
+        from .photo_assess import assess_bytes
+
+        if not img.storage_path or not storage_service.exists(img.storage_path):
             return
-        data = path.read_bytes()
-        seen = getattr(self, "_seen_hashes", None)
-        if seen is None:
-            rows = await self._images.list_by_album(album_id)
-            seen = {
-                str((row.technical_metadata or {}).get("sha256"))
-                for row in rows
-                if (row.technical_metadata or {}).get("sha256")
-            }
-            self._seen_hashes = seen
-        report = assess_photo(data, seen)
-        seen.add(report["sha256"])
-        image.width = image.width or report["width"]
-        image.height = image.height or report["height"]
-        image.quality_score = report["quality_score"]
-        image.cull_status = report["cull_status"]
-        image.technical_metadata = {"sha256": report["sha256"], "reasons": report["reasons"]}
+        try:
+            report = assess_bytes(storage_service.get_bytes(img.storage_path), filename=img.filename or "")
+        except Exception:
+            report = {"reject": True, "reasons": ["Could not read this file."], "quality": 0.0, "phash": None, "width": 0, "height": 0}
+        img.technical_metadata = {k: v for k, v in report.items() if k != "face_boxes"}
+        img.technical_metadata["face_boxes"] = report.get("face_boxes") or []
+        img.quality_score = float(report.get("quality") or 0)
+        img.width = report.get("width") or img.width
+        img.height = report.get("height") or img.height
+        img.cull_status = "rejected" if report.get("reject") else "active"
+        img.status = "ANALYZED"
+
+    async def _regroup(self, album_id: int) -> None:
+        from .photo_assess import group_duplicates
+
+        rows = await self._images.list_by_album(album_id)
+        records = []
+        for img in rows:
+            meta = img.technical_metadata or {}
+            if not meta.get("phash"):
+                continue
+            records.append(
+                {
+                    "id": img.id,
+                    "phash": meta["phash"],
+                    "quality": img.quality_score or 0,
+                    "reject": img.cull_status == "rejected",
+                    "reasons": list(meta.get("reasons") or []),
+                }
+            )
+        group_duplicates(records)
+        by_id = {rec["id"]: rec for rec in records}
+        for img in rows:
+            rec = by_id.get(img.id)
+            if not rec or rec.get("reject"):
+                continue
+            meta = dict(img.technical_metadata or {})
+            if rec.get("cull") == "culled":
+                img.cull_status = "culled"
+                meta["reasons"] = rec.get("reasons") or []
+                meta["duplicate_of"] = rec.get("duplicate_of")
+            else:
+                img.cull_status = "active"
+                meta["duplicate_of"] = None
+            img.technical_metadata = meta
+
+    def _attach_preview(self, img: Image) -> None:
+        if img.storage_path and storage_service.local_path(img.storage_path):
+            img.preview_url = f"/api/v1/images/local/{img.id}"
+            return
+        key = img.preview_url or img.storage_path
+        if key:
+            img.preview_url = storage_service.playback_url(key)
 
     async def list_images(self, album_id: int) -> list[Image]:
         rows = await self._images.list_by_album(album_id)
-        for image in rows:
-            if not image.preview_url and image.storage_path and storage_service.local_path(image.storage_path):
-                image.preview_url = f"/api/v1/images/local/{image.id}"
+        for img in rows:
+            self._attach_preview(img)
         return rows
 
     async def get_image(self, album_id: int, image_id: int) -> Image:
         img = await self._images.get_by_album_and_id(album_id, image_id)
         if not img:
             raise HTTPException(status_code=404, detail="Image not found")
+        self._attach_preview(img)
+        return img
+
+    async def save_edit(self, album_id: int, image_id: int, edit_params: dict | None) -> Image:
+        img = await self.get_image(album_id, image_id)
+        if edit_params is not None:
+            img.edit_params = edit_params
+            await self._images.commit()
+            await self._images.refresh(img)
+        self._attach_preview(img)
         return img
 
     async def upload_legacy(self, album_id: int, files: list[UploadFile]) -> tuple[int, int]:
@@ -104,13 +156,12 @@ class ImageAlbumService:
                 filename=file.filename,
                 status="UPLOADED",
             )
-            await self._apply_gate(album_id, db_image, object_key)
+            self._score_image(db_image)
             await self._images.add(db_image)
             await self._images.flush()
             uploaded.append(db_image)
-            try:
-                celery_app.send_task("preprocess_image", args=[db_image.id], queue="ai-analysis")
-            except Exception:
-                db_image.status = "UPLOADED"
+            _queue("preprocess_image", [db_image.id])
+            self._attach_preview(db_image)
+        await self._regroup(album_id)
         await self._images.commit()
         return len(uploaded), album_id

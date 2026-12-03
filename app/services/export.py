@@ -6,8 +6,8 @@ try:
     from wand.image import Image as WandImage
     from wand.color import Color
 except ImportError:  # ImageMagick is optional for the API process; print PDF still has a PIL path.
-    WandImage = None
-    Color = None
+    WandImage = None  # type: ignore
+    Color = None  # type: ignore
 
 
 def _require_wand() -> None:
