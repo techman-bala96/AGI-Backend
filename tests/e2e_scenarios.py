@@ -264,25 +264,25 @@ def export_pdf() -> str:
 
 
 def event_video_from_footage() -> str:
-    still = Path("/agent/repos/ATU-Backend/fixtures/spread_library/sample_images/gen-bt-04-friends.jpg")
-    if not still.exists():
-        raise AssertionError("a birthday friends photograph is missing, so the sample film cannot be built")
+    footage = ROOT / "tests" / "fixtures" / "footage"
+    family, cake = footage / "family-candles-640.mp4", footage / "cake-cutting-640.mp4"
+    if not family.exists() or not cake.exists():
+        raise AssertionError("the real test footage is missing, so the sample film cannot be built")
     folder = ROOT / "storage" / "e2e"
     folder.mkdir(parents=True, exist_ok=True)
     dark = folder / "dark.mp4"
-    good = folder / "good.mp4"
-    footage = folder / "raw-footage.mp4"
-    fill = "scale=640:360:force_original_aspect_ratio=increase,crop=640:360"
-    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=1.5", "-pix_fmt", "yuv420p", str(dark)], check=True, capture_output=True)
-    subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", str(still), "-vf", fill, "-t", "2.5", "-pix_fmt", "yuv420p", str(good)], check=True, capture_output=True)
-    listing = folder / "list.txt"
-    listing.write_text(f"file '{dark}'\nfile '{good}'\n", encoding="utf-8")
-    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(footage)], check=True, capture_output=True)
-    result = render_event_film(footage, folder / "event.mp4", event="birthday", people="Asha and her family", venue="The garden house", date="12 March 2026")
+    subprocess.run(
+        ["ffmpeg", "-y", "-t", "3", "-i", str(family), "-vf", "eq=brightness=-0.75:contrast=0.5", "-pix_fmt", "yuv420p", str(dark)],
+        check=True, capture_output=True,
+    )
+    result = render_event_film(
+        [dark, family, cake], folder / "event.mp4", event="birthday", honoree="Asha",
+        people="Asha and her family", venue="The garden house", date="12 March 2026", target_seconds=12,
+    )
     assert result["bytes"] > 0
     assert "dark" in result["removed_reasons"]
     assert result["kept"]
-    assert {item["moment"] for item in result["kept"]} <= {"cake_cutting", "group_photo", "candid"}
+    assert {item["clip"] for item in result["kept"]} <= {family.name, cake.name}
     return f"highlight {result['duration']:.1f}s, removed {', '.join(result['removed_reasons'])}, kept {len(result['kept'])} moments"
 
 

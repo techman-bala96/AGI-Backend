@@ -14,7 +14,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
 
 from ...services.storage import storage_service
@@ -238,7 +237,8 @@ async def auto_film(album_id: int) -> dict:
     state["clips"] = clips
     state["music_id"] = music
     state["auto_notes"] = [
-        "The whole clip stays. Dark, blurry and idle cuts need the studio worker, which is not running in this process."
+        "Render reads every clip, drops dark, blurry, shaky and idle stretches, keeps the best moments in filming order, "
+        "and cuts them on the beat of the music with a designed title and thank-you card."
     ]
     _save(album_id, state)
     return _timeline(state)
@@ -253,25 +253,22 @@ def _bed_path(music_id: str | None) -> Path | None:
     return path if path.is_file() else None
 
 
-def _title_card(brief: dict, dest: Path) -> None:
-    image = Image.new("RGB", (1280, 720), (20, 17, 15))
-    draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default()
-    lines = [
-        str(brief.get("event_name") or "The wedding of"),
-        str(brief.get("main_persons") or ""),
-        " · ".join(part for part in [str(brief.get("venue") or ""), str(brief.get("date") or "")] if part),
-    ]
-    y = 280
-    for line in lines:
-        if not line:
-            continue
-        draw.text((80, y), line[:80], fill=(243, 238, 230), font=font)
-        y += 36
-    image.save(dest, "JPEG", quality=90)
+def _event_of(brief: dict) -> str:
+    from ...services.film.titles import EVENT_WORDS
+
+    raw = str(brief.get("event_type") or brief.get("event") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in EVENT_WORDS:
+        return raw
+    name = str(brief.get("event_name") or "").lower()
+    for key, word in EVENT_WORDS.items():
+        if word.lower() in name or key.replace("_", " ") in name:
+            return key
+    return raw or "birthday"
 
 
 def _render(album_id: int, job_id: int) -> None:
+    from ...services.event_video import render_event_films
+
     state = _load(album_id)
     jobs = state.get("jobs") or []
     job = next((item for item in jobs if item["id"] == job_id), None)
@@ -279,48 +276,52 @@ def _render(album_id: int, job_id: int) -> None:
         return
     job["status"] = "RUNNING"
     _save(album_id, state)
+
+    def save_progress(fraction: float, message: str) -> None:
+        job["progress"] = fraction
+        job["message"] = message
+        fresh = _load(album_id)
+        fresh["jobs"] = [job if item["id"] == job_id else item for item in fresh.get("jobs") or []]
+        _save(album_id, fresh)
+
     try:
         footage = {row["id"]: row for row in state.get("footage") or []}
-        clip = next((footage.get(item.get("footage_id")) for item in state.get("clips") or []), None)
-        if clip is None and footage:
-            clip = next(iter(footage.values()))
-        if clip is None:
+        ordered = [footage.get(item.get("footage_id")) for item in sorted(state.get("clips") or [], key=lambda c: c.get("order", 0))]
+        rows = [row for row in ordered if row] or list(footage.values())
+        seen, paths = set(), []
+        for row in rows:
+            if row["id"] in seen:
+                continue
+            seen.add(row["id"])
+            path = storage_service.local_path(row["storage_path"])
+            if path is None:
+                raise RuntimeError(f"The footage file {row.get('filename')} is not on disk.")
+            paths.append(path)
+        if not paths:
             raise RuntimeError("Upload footage before rendering.")
-        source = storage_service.local_path(clip["storage_path"])
-        if source is None:
-            raise RuntimeError("The footage file is not on disk.")
+        brief = state.get("brief") or {}
+        event_name = str(brief.get("event_name") or "").strip()
         work = ROOT / str(album_id)
         work.mkdir(parents=True, exist_ok=True)
-        title = work / f"{job_id}-title.jpg"
-        output = work / f"{job_id}.mp4"
-        _title_card(state.get("brief") or {}, title)
-        music = _bed_path(state.get("music_id"))
-        duration = min(float(clip.get("duration_sec") or 8), 12)
-        command = [
-            "ffmpeg", "-y",
-            "-loop", "1", "-t", "2.5", "-i", str(title),
-            "-t", str(duration), "-i", str(source),
-        ]
-        if music:
-            command += ["-i", str(music)]
-        filter_graph = (
-            "[0:v]scale=1280:720,setsar=1,fps=30,format=yuv420p[t];"
-            "[1:v]scale=1280:720,setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d=0.4[c];"
-            "[t][c]concat=n=2:v=1:a=0[v]"
+        report = render_event_films(
+            paths,
+            work,
+            event=_event_of(brief),
+            honoree=str(brief.get("honoree") or ""),
+            title=event_name if len(event_name.split()) >= 2 else "",
+            people=str(brief.get("main_persons") or ""),
+            venue=str(brief.get("venue") or ""),
+            date=str(brief.get("date") or ""),
+            stem=str(job_id),
+            progress=save_progress,
         )
-        if music:
-            filter_graph += f";[2:a]atrim=0:{duration + 2.5},afade=t=out:st={duration + 1.5}:d=1,volume=0.5[a]"
-            command += ["-filter_complex", filter_graph, "-map", "[v]", "-map", "[a]", "-shortest"]
-        else:
-            command += ["-filter_complex", filter_graph, "-map", "[v]"]
-        command += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output)]
-        done = subprocess.run(command, capture_output=True, text=True, timeout=180)
-        if done.returncode != 0 or not output.is_file():
-            tail = (done.stderr or "").strip().splitlines()
-            raise RuntimeError(tail[-1] if tail else "ffmpeg did not write a film")
+        (work / f"{job_id}-16x9.mp4").replace(work / f"{job_id}.mp4")
         job["status"] = "COMPLETED"
         job["progress"] = 1
         job["output_url"] = f"{_public_base()}/api/v1/film-files/{album_id}/{job_id}.mp4"
+        job["output_url_vertical"] = f"{_public_base()}/api/v1/film-files/{album_id}/{job_id}-9x16.mp4"
+        job["kept"] = report["kept"]
+        job["removed_reasons"] = report["removed_reasons"]
     except Exception as exc:
         job["status"] = "FAILED"
         job["error_message"] = str(exc)[:240]
