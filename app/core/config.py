@@ -46,6 +46,8 @@ class Settings(BaseSettings):
 
     # ATU (Template extraction service) integration
     ATU_API_BASE_URL: str = "http://localhost:8012/api/v1"
+    # Seconds to wait for the template service (its first catalog build can be slow on small hosts).
+    ATU_HTTP_TIMEOUT: int = 20
 
     # local | s3 | auto (try MinIO, fall back to disk)
     STORAGE_BACKEND: str = "auto"

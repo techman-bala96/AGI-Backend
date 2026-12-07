@@ -8,7 +8,7 @@ from ..core.config import settings
 def _json_get(url: str) -> dict | list:
     req = request.Request(url, method="GET")
     try:
-        with request.urlopen(req, timeout=20) as resp:
+        with request.urlopen(req, timeout=settings.ATU_HTTP_TIMEOUT) as resp:
             data = resp.read().decode("utf-8")
             return json.loads(data)
     except HTTPError as exc:
