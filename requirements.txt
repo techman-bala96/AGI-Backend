@@ -33,3 +33,4 @@ xgboost
 segment-anything
 scikit-learn
 psd-tools
+maxminddb>=2.6  # optional offline geo lookup for the activity log
