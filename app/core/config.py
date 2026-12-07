@@ -11,7 +11,7 @@ _env_file = _backend_dir / ".env"
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "AI Album Automation SaaS"
+    PROJECT_NAME: str = "Album Generation Intelligence"
     API_V1_STR: str = "/api/v1"
 
     # Environment: development | staging | production (affects strictness, logging, backups)
@@ -46,6 +46,8 @@ class Settings(BaseSettings):
 
     # ATU (Template extraction service) integration
     ATU_API_BASE_URL: str = "http://localhost:8012/api/v1"
+    # Seconds to wait for the template service (its first catalog build can be slow on small hosts).
+    ATU_HTTP_TIMEOUT: int = 20
 
     # local | s3 | auto (try MinIO, fall back to disk)
     STORAGE_BACKEND: str = "auto"
@@ -56,6 +58,35 @@ class Settings(BaseSettings):
     # Comma-separated real sheet sizes, or * once the 50-per-category library is live.
     # Until then only the 15×28 Drive pack is real; 12×30 / 12×36 are placeholders.
     CATALOG_REAL_SIZES: str = "15x28"
+
+    # ----- Secure test hosting (all off by default for local development) -----
+    # When true: only ALLOWED_EMAILS + ADMIN_EMAILS can sign in or use the API,
+    # self sign-up is closed, sessions are short and tied to one device.
+    ACCESS_ALLOWLIST_ENFORCED: bool = False
+    ALLOWED_EMAILS: str = ""          # comma separated tester emails
+    ADMIN_EMAILS: str = ""            # comma separated owner/admin emails (Activity page)
+    HIDE_API_DOCS: bool = False       # turn off /docs, /redoc, /openapi.json
+    SESSION_MAX_MINUTES: int = 8 * 60  # hard expiry of a sign-in
+    SESSION_IDLE_MINUTES: int = 60     # signed out after this long without activity
+    SESSION_BIND_DEVICE: bool = True   # session only valid with the device fingerprint it started on
+    RATE_LIMIT_LOGIN_PER_MIN: int = 8
+    RATE_LIMIT_API_PER_MIN: int = 600
+    BLOCK_AUTOMATED_CLIENTS: bool = False  # 403 for crawler / AI fetcher / script user agents
+    EDGE_SHARED_SECRET: str = ""      # frontend edge -> backend activity ingest
+    GEOIP_CITY_DB: str = ""           # optional offline .mmdb (e.g. DB-IP City Lite)
+    TOR_EXIT_LIST: str = ""           # optional offline list of Tor exit IPs, one per line
+    TRUST_PROXY_HEADERS: bool = False  # read client IP from CF-Connecting-IP / X-Forwarded-For
+    WATERMARK_EXPORTS: bool = False   # burn the signed-in email + date into exported files
+    # Alert delivery. No mail server is configured by default: alerts are stored and
+    # shown on the Activity page. Set one of these to also deliver them.
+    ALERT_WEBHOOK_URL: str = ""
+    ALERT_SMTP_HOST: str = ""
+    ALERT_SMTP_PORT: int = 587
+    ALERT_SMTP_USER: str = ""
+    ALERT_SMTP_PASSWORD: str = ""
+    ALERT_SMTP_FROM: str = ""
+    ALERT_EMAIL_TO: str = ""
+    SQL_ECHO: bool = True
 
     class Config:
         case_sensitive = True

@@ -371,3 +371,75 @@ class MultipartUpload(Base):
     status = Column(String, default="OPEN")
     s3_upload_id = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# Secure test hosting: sign-in sessions, activity log and security alerts.
+# ---------------------------------------------------------------------------
+class AuthSession(Base):
+    """One signed-in browser session. A new sign-in ends the older ones."""
+    __tablename__ = "auth_sessions"
+    id = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    email = Column(String, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    last_seen_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_reason = Column(String, nullable=True)
+    fingerprint_hash = Column(String(128), nullable=True)
+    ua_hash = Column(String(128), nullable=True)
+    ip = Column(String, nullable=True)
+    user_agent = Column(Text, nullable=True)
+    browser = Column(String, nullable=True)
+    os = Column(String, nullable=True)
+    device_type = Column(String, nullable=True)
+    screen = Column(String, nullable=True)
+    timezone = Column(String, nullable=True)
+    language = Column(String, nullable=True)
+    country = Column(String, nullable=True)
+    city = Column(String, nullable=True)
+    network_flag = Column(String, nullable=True)  # tor | unknown
+
+
+class AuditEvent(Base):
+    """Activity log row: sign-ins, page views, actions, visits and blocked requests."""
+    __tablename__ = "audit_events"
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    category = Column(String, index=True)  # auth | page | action | client | visit | bot | security
+    event = Column(String, index=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    email = Column(String, nullable=True, index=True)
+    session_id = Column(String(64), nullable=True, index=True)
+    path = Column(Text, nullable=True)
+    method = Column(String, nullable=True)
+    status_code = Column(Integer, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    ip = Column(String, nullable=True)
+    user_agent = Column(Text, nullable=True)
+    browser = Column(String, nullable=True)
+    os = Column(String, nullable=True)
+    device_type = Column(String, nullable=True)
+    screen = Column(String, nullable=True)
+    timezone = Column(String, nullable=True)
+    language = Column(String, nullable=True)
+    referrer = Column(Text, nullable=True)
+    country = Column(String, nullable=True)
+    city = Column(String, nullable=True)
+    network_flag = Column(String, nullable=True)
+    detail = Column(JSON, nullable=True)
+
+
+class SecurityAlert(Base):
+    """Alerts for the owner: new device, new location, failed-sign-in burst, bot attempts."""
+    __tablename__ = "security_alerts"
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    kind = Column(String, index=True)
+    severity = Column(String, default="warning")
+    email = Column(String, nullable=True, index=True)
+    ip = Column(String, nullable=True)
+    message = Column(Text)
+    detail = Column(JSON, nullable=True)
+    notified = Column(String, nullable=True)  # sent | not-configured | failed: ...
