@@ -57,6 +57,7 @@ class Fit:
     crop: Box
     score: float
     full_body: bool = False
+    penalty: float = 0.0  # > 0: the best this photo can do is cut a head or an object; used only when nothing whole fits
 
 
 # ---------------------------------------------------------------- geometry
@@ -157,6 +158,29 @@ def best_crop(photo: Photo, frame: Frame) -> Fit | None:
     """Best cover crop of exactly the frame's shape, or None when people would be cut."""
     if frame.aspect >= STRIP_ASPECT:
         return strip_crop(photo, frame)
+    building = _building_box(photo.detail or {})
+    if building and not (photo.faces and max(f[3] for f in photo.faces) >= 0.12 * photo.height):
+        return _building_crop(photo, frame, building)
+    return _best_crop_plain(photo, frame)
+
+
+def _building_crop(photo: Photo, frame: Frame, box: list[float]) -> Fit | None:
+    """A building photo goes into a frame only when the whole building (roofline, both ends) fits."""
+    W, H = float(photo.width), float(photo.height)
+    aspect = frame.aspect
+    cw, ch = (W, W / aspect) if W / H <= aspect else (H * aspect, H)
+    m = 0.02
+    x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
+    if y1 - y0 + 2 * m * ch > ch or x1 - x0 + 2 * m * cw > cw:
+        return None
+    ys = min(max(0.0, (y0 + y1) / 2 - ch / 2), H - ch)
+    xs = min(max(0.0, (x0 + x1) / 2 - cw / 2), W - cw)
+    if y0 - m * ch < ys or y1 + m * ch > ys + ch or x0 - m * cw < xs or x1 + m * cw > xs + cw:
+        return None
+    return Fit(crop=(xs, ys, cw, ch), score=50.0, full_body=False)
+
+
+def _best_crop_plain(photo: Photo, frame: Frame) -> Fit | None:
     W, H = float(photo.width), float(photo.height)
     if not photo.faces and frame.aspect > W / H + 1e-6 and frame.aspect >= WIDE_OBJECT_ASPECT:
         obj = (photo.detail or {}).get("object")
@@ -309,7 +333,7 @@ def assign(frames: list[Frame], photos: list[Photo], used: set[str] | None = Non
                 row.append(big)
                 continue
             fits[(i, j)] = fit
-            row.append(-suit(photo, frame, fit, frame.id == hero_id) * (1 + 2 * frame.area))
+            row.append((-suit(photo, frame, fit, frame.id == hero_id) + fit.penalty) * (1 + 2 * frame.area))
         cost.append(row)
     # Square the matrix with neutral rows ourselves; very large padding loses precision.
     width = max(len(frames), len(pool))
@@ -440,11 +464,12 @@ def detail_profile(image_bgr) -> dict:
         "object": object_box(image_bgr),
         "sky": sky_line(image_bgr),
         "top": top_edge_content(image_bgr),
+        "struct": structure_extent(image_bgr),
         "v": DETAIL_VERSION,
     }
 
 
-DETAIL_VERSION = 3  # 2: adds the compact-object box and the sky line used by strips
+DETAIL_VERSION = 4  # 2: compact-object box and sky line; 4: building extent under open sky
 
 
 def object_box(image_bgr) -> list[float] | None:
@@ -479,6 +504,37 @@ def object_box(image_bgr) -> list[float] | None:
     big = 1 + int(np.argmax(stats[1:, 4]))
     x, y, bw2, bh2, _a = stats[big]
     return [round(float(x / sw), 4), round(float(y / sh), 4), round(float(bw2 / sw), 4), round(float(bh2 / sh), 4)]
+
+
+def structure_extent(image_bgr) -> list[float] | None:
+    """[x0, top, x1] of a structure standing under open sky (a house, hall or roof), or None.
+
+    Columns whose first non-sky row is below the photo top have sky above them; their span is the
+    structure's width and the smallest such row is its highest point (the ridge)."""
+    import cv2
+
+    h, w = image_bgr.shape[:2]
+    sw = 480
+    small = cv2.resize(image_bgr, (sw, max(1, int(sw * h / w))), interpolation=cv2.INTER_AREA)
+    sh = small.shape[0]
+    hsv = cv2.cvtColor(cv2.GaussianBlur(small, (0, 0), 2), cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[..., 0].astype(np.int32), hsv[..., 1].astype(np.int32), hsv[..., 2].astype(np.int32)
+    sky = ((hue >= 85) & (hue <= 135) & (sat > 20) & (val > 100)).astype(np.uint8)
+    ff = sky.copy()
+    flood = np.zeros((sh + 2, sw + 2), np.uint8)
+    for x in range(sw):
+        if ff[0, x] == 1:
+            cv2.floodFill(ff, flood, (x, 0), 2)
+    sk = ff == 2
+    if sk[:3].mean() < 0.25:
+        return None  # no open sky along the top: a close-up or an interior
+    tops = np.array([(np.where(~sk[:, c])[0][0] if (~sk[:, c]).any() else sh) for c in range(sw)], dtype=np.float32)
+    win = 15
+    sm = np.array([np.median(tops[max(0, c - win):c + win + 1]) for c in range(sw)])
+    cols = np.where(sm > 0.03 * sh)[0]
+    if len(cols) < 0.1 * sw:
+        return None
+    return [round(float(cols[0] / sw), 4), round(float(sm[cols].min() / sh), 4), round(float(cols[-1] / sw), 4)]
 
 
 def top_edge_content(image_bgr) -> float:
@@ -561,8 +617,43 @@ def _scene_cut_at_top(photo: Photo) -> bool:
     return sky < STRIP_SCENE_MIN_SKY and top > STRIP_SCENE_MAX_TOP
 
 
+def _safe_u(mask: list[list[float]] | None, va: float, vb: float) -> tuple[float, float]:
+    """Inscribed safe span: the horizontal range visible on every row between va and vb (slot-normalised).
+    The rounded pill ends make this narrower than the bounding box."""
+    if not mask:
+        return 0.0, 1.0
+    lo, hi = 0.0, 1.0
+    va, vb = max(0.0, min(va, vb)), min(1.0, max(va, vb))
+    n = 12
+    for k in range(n + 1):
+        a, b = _visible_u_range(mask, min(0.999, max(0.001, va + (vb - va) * k / n)))
+        lo, hi = max(lo, a), min(hi, b)
+    return lo, hi
+
+
+def _building_box(prof: dict) -> list[float] | None:
+    """[x0, y0, x1, y1] of a building (object box joined with the structure under open sky), photo-normalised."""
+    obj, st = prof.get("object"), prof.get("struct")
+    if not obj or not st or obj[2] < 0.4:
+        return None
+    return [min(st[0], obj[0]), min(st[1], obj[1]), max(st[2], obj[0] + obj[2]), obj[1] + obj[3]]
+
+
+def _head_cut(hb: Box, y: float, ch: float) -> float:
+    """Share of the head box that falls outside the band (top or bottom)."""
+    top_cut = max(0.0, (y + 0.02 * ch) - hb[1])
+    bot_cut = max(0.0, (hb[1] + hb[3]) - (y + ch))
+    return (top_cut + bot_cut) / max(hb[3], 1e-6)
+
+
 def strip_crop(photo: Photo, frame: Frame) -> Fit | None:
-    """Cover crop for a strip/pill: a full-width band whose subject is whole and has detail."""
+    """Cover crop for a strip/pill. Whole subject first; otherwise the least-bad crop with a penalty,
+    so that no slot is ever left empty."""
+    fit = _strip_crop(photo, frame, relaxed=False)
+    return fit if fit is not None else _strip_crop(photo, frame, relaxed=True)
+
+
+def _strip_crop(photo: Photo, frame: Frame, relaxed: bool) -> Fit | None:
     W, H = float(photo.width), float(photo.height)
     if W / H > frame.aspect:
         return None  # photo wider than the strip: the sides would be cropped, not handled here
@@ -571,71 +662,95 @@ def strip_crop(photo: Photo, frame: Frame) -> Fit | None:
         return None
     prof = photo.detail or {}
     detail, plain = prof.get("detail"), prof.get("plain")
-    strip_kind_people = bool(photo.faces)
+    building = _building_box(prof)
+    faces = photo.faces
+    if prof.get("struct") and not building and len(faces) <= 1:
+        faces = []  # a mandap or hall under open sky: one "face" is a statue or decoration, judge it as a scene
+    if building and faces and max(f[3] for f in faces) >= 0.12 * H:
+        building = None  # real people in the photo: judge by the heads, not by the building behind them
+    people = bool(faces) and building is None
     best: Fit | None = None
     steps = 48
-    ulo, uhi = _visible_u_range(frame.mask, 0.5)
-    vis_w = (uhi - ulo) * cw
     for k in range(steps + 1):
         y = (H - ch) * k / steps
         v0, v1 = y / H, (y + ch) / H
-        score = 0.0
-        if strip_kind_people:
-            main, minor = _split_faces(photo.faces)
+        band = v1 - v0
+        score, cut = 0.0, 0.0
+        if people:
+            main, minor = _split_faces(faces)
+            if not main:
+                continue
             ok = True
             for f in main + minor:
                 hb = head_box(f)
-                # Whole head (hair included) plus headroom inside the band, also when the band
-                # starts at the photo top: then the photo itself may cut the hair.
-                if hb[1] < y + STRIP_HEADROOM * ch:
-                    ok = False
-                if hb[1] + hb[3] > y + ch - 0.04 * ch:
+                c = _head_cut(hb, y, ch)
+                if hb[1] < y + STRIP_HEADROOM * ch or hb[1] + hb[3] > y + ch - 0.04 * ch:
                     ok = False
                 if not _box_in_mask(hb, (0.0, y, cw, ch), frame.mask):
                     ok = False
-            if not ok or not main:
+                    c += 0.5
+                cut += c
+            if not ok and not relaxed:
                 continue
-            # centre the heads vertically in the band
             top = min(head_box(f)[1] for f in main)
             bot = max(head_box(f)[1] + head_box(f)[3] for f in main)
             score = 60 - 80 * abs(((top + bot) / 2 - y) / ch - 0.47)
             left = min(head_box(f)[0] for f in main)
             right = max(head_box(f)[0] + head_box(f)[2] for f in main)
-            centre = ((left + right) / 2) / cw
-            score -= 40 * abs(centre - (ulo + uhi) / 2)
+            ulo, uhi = _visible_u_range(frame.mask, 0.5)
+            score -= 40 * abs(((left + right) / 2 / cw) - (ulo + uhi) / 2)
+            if len(main) >= 2:
+                score += 6  # side-by-side couples and groups suit a wide band
         else:
-            if not detail:
-                continue
-            inside = _profile_mean(detail, v0, v1)
-            if inside < STRIP_MIN_DETAIL:
-                continue
-            if _profile_mean(plain, v0, v1) > STRIP_MAX_PLAIN:
-                continue
+            inside = _profile_mean(detail, v0, v1) if detail else 100.0
+            if not relaxed:
+                if not detail or inside < STRIP_MIN_DETAIL or _profile_mean(plain, v0, v1) > STRIP_MAX_PLAIN:
+                    continue
+            elif inside < STRIP_MIN_DETAIL:
+                cut += 0.3  # filler-like band: only when nothing else is left
             obj = prof.get("object")
             sky = float(prof.get("sky") or 0.0)
-            band = v1 - v0
-            if obj and obj[2] < COMPACT_MAX_WIDTH:
-                # A compact object (plate, kalasam, lamp, jewellery): it must be whole in the band.
+            if building:
+                bx0, by0, bx1, by1 = building
+                m = STRIP_OBJECT_MARGIN * band
+                top_cut = max(0.0, v0 - (by0 - m))
+                bot_cut = max(0.0, (by1 + m) - v1)
+                lo, hi = _safe_u(frame.mask, (by0 - v0) / band, (by1 - v0) / band)
+                side_cut = max(0.0, lo - bx0) + max(0.0, bx1 - hi)
+                c = (top_cut + bot_cut) / max(by1 - by0, 1e-6) + side_cut
+                if c > 1e-6 and not relaxed:
+                    continue
+                cut += c
+                score = 40 - 40 * abs(v0 - (by0 - m)) / max(band, 1e-6)
+            elif obj and obj[2] < COMPACT_MAX_WIDTH:
                 o_top, o_bot = obj[1], obj[1] + obj[3]
                 m = STRIP_OBJECT_MARGIN * band
-                if o_bot - o_top + 2 * m > band:
-                    return None  # taller than the strip: no band can hold it
-                if v0 > o_top - m or v1 < o_bot + m:
+                lo, hi = _safe_u(frame.mask, (o_top - v0) / band, (o_bot - v0) / band)
+                side_cut = max(0.0, lo - obj[0]) + max(0.0, obj[0] + obj[2] - hi)
+                c = (max(0.0, v0 - (o_top - m)) + max(0.0, (o_bot + m) - v1)) / max(o_bot - o_top, 1e-6) + side_cut
+                if c > 1e-6 and not relaxed:
                     continue
+                cut += c
                 centre = ((o_top + o_bot) / 2 - v0) / band
                 score = 60 - 80 * abs(centre - 0.5)
             else:
-                # A scene (mandap, venue, flowers): keep the top of the structure, below the sky.
                 if _scene_cut_at_top(photo):
-                    return None  # the subject runs into the top edge of the photo: cut there
+                    if not relaxed:
+                        return None
+                    cut += 0.4
                 want = max(0.0, sky - STRIP_SKY_MARGIN)
-                if v0 > want + 0.015:
-                    continue
                 top_sky = max(0.0, min(v1, sky) - v0) / band
-                if top_sky > STRIP_MAX_SKY:
-                    continue  # mostly sky: filler
+                if not relaxed:
+                    if v0 > want + 0.015 or top_sky > STRIP_MAX_SKY:
+                        continue
+                else:
+                    cut += 0.5 * max(0.0, top_sky - STRIP_MAX_SKY) + 2.0 * max(0.0, v0 - want - 0.015)
                 score = 50 + inside / 10 - 40 * abs(v0 - want) / max(band, 1e-6) - 30 * top_sky
-        fit = Fit(crop=(0.0, y, cw, ch), score=score, full_body=False)
-        if best is None or fit.score > best.score:
+        penalty = 0.0 if cut <= 1e-6 else 60.0 + 400.0 * cut
+        if not relaxed and penalty:
+            continue
+        fit = Fit(crop=(0.0, y, cw, ch), score=score - penalty * 0.0, full_body=False, penalty=penalty)
+        key = fit.score - penalty
+        if best is None or key > best.score - best.penalty:
             best = fit
     return best
