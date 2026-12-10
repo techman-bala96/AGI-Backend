@@ -553,6 +553,14 @@ def _visible_u_range(mask: list[list[float]] | None, v: float = 0.5) -> tuple[fl
 WIDE_OBJECT_ASPECT = 2.2  # wide frames: a compact object must be whole inside the visible outline
 
 
+def _scene_cut_at_top(photo: Photo) -> bool:
+    """A scene whose subject runs into the top edge of the photo: no open sky above it."""
+    prof = photo.detail or {}
+    sky = float(prof.get("sky") or 0.0)
+    top = float(prof.get("top") or 0.0)
+    return sky < STRIP_SCENE_MIN_SKY and top > STRIP_SCENE_MAX_TOP
+
+
 def strip_crop(photo: Photo, frame: Frame) -> Fit | None:
     """Cover crop for a strip/pill: a full-width band whose subject is whole and has detail."""
     W, H = float(photo.width), float(photo.height)
