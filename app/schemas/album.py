@@ -151,6 +151,8 @@ class LayoutTextResponse(BaseModel):
 
 class AvailableTemplateResponse(BaseModel):
     id: str
+    # Display name, e.g. "Wedding 15×28 · Sheet 1".
+    title: Optional[str] = None
     preview_image_url: Optional[str] = None
     min_sheets: int
     max_sheets: int

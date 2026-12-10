@@ -246,6 +246,7 @@ class AlbumCrudService:
             out.append(
                 AvailableTemplateResponse(
                     id=f"atu:{t.get('id')}",
+                    title=t.get("title") or payload.get("title"),
                     preview_image_url=t.get("preview_url"),
                     min_sheets=int(sheet_count or 1),
                     max_sheets=int(sheet_count or 1) if sheet_count else 999,

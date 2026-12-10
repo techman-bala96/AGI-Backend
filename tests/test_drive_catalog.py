@@ -74,3 +74,7 @@ def test_every_visible_photo_area_is_a_slot_with_mask_and_design():
     assert design_url_for({"library_key": "drive/15x28-1_9"}).endswith("design-15x28-1_9.png")
     assert design_url_for({"folder_path": "fixtures/real_psd_pack/15x28-1_10"}).endswith("design-15x28-1_10.png")
     assert design_url_for({"id": "something-else"}) is None
+
+
+def test_cards_have_a_proper_title_in_sheet_order():
+    assert [t.title for t in drive_templates()] == [f"Wedding 15×28 · Sheet {i}" for i in range(1, 6)]

@@ -106,6 +106,7 @@ def _sheet(key: str) -> AvailableTemplateResponse:
     design = f"design-{key}.png"
     return AvailableTemplateResponse(
         id=f"drive:{key.replace('_', '-')}",
+        title=f"Wedding 15×28 · Sheet {SHEET_KEYS.index(key) + 1}",
         preview_image_url=_preview(f"{key}.png"),
         design_image_url=_preview(design) if (DRIVE_DIR / design).is_file() else None,
         min_sheets=1,
