@@ -143,4 +143,5 @@ def compact_slot(slot: dict, canvas_w: float, canvas_h: float, index: int) -> di
         "requirement": ins.get("requirement") or brief.get("requirement"),
         "shot_type": ins.get("shot_type") or brief.get("shot_type"),
         "label": brief.get("label") or ins.get("label"),
+        "mask": ins.get("mask") if isinstance(ins.get("mask"), dict) else None,
     }

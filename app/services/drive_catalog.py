@@ -4,15 +4,25 @@ These five sheets are the only print templates that exist until the
 50-per-category library is on the ATU catalog. Generated sizes such as
 12×30 and 12×36 are not part of this pack and are not returned.
 
-Each hole is a percentage of the landscape spread, read from the PSD preview.
+Every visible photo area of each PSD is a slot, with its visible outline as the
+mask. The geometry is read from ``static/drive/real_psd_slots.json``, which is
+written from the same PSD pass as the ATU blueprints, so both copies match.
+``design-<key>.png`` is the PSD's own composite: background, text, decorations
+and the empty photo areas, exactly as designed.
 """
 from __future__ import annotations
 
+import json
+import re
+from functools import lru_cache
 from pathlib import Path
 
 from ..core.config import settings
 from ..schemas.album import AvailableTemplateResponse, CatalogSlotContent
-from .slot_mask import read_psd_masks, rect_mask
+from .slot_mask import rect_mask
+
+DRIVE_DIR = Path(__file__).resolve().parent.parent / "static" / "drive"
+SHEET_KEYS = ["15x28-1_1", "15x28-1_5", "15x28-1_6", "15x28-1_9", "15x28-1_10"]
 
 # Sizes the unfinished generator emitted. They are not real Drive sheets.
 # Set CATALOG_REAL_SIZES=* once the 50-per-category library is the ATU source.
@@ -38,21 +48,10 @@ def atu_size_is_real(sheet_size: str | None) -> bool:
     return norm_size(sheet_size) in allowed
 
 
-def _slot(slot_id: str, x: float, y: float, w: float, h: float, roles: list[str], faces: int, text: str, scene: str | None = None) -> CatalogSlotContent:
-    return CatalogSlotContent(
-        slot_id=slot_id,
-        x_pct=x,
-        y_pct=y,
-        width_pct=w,
-        height_pct=h,
-        instruction_text=text,
-        sheet_index=0,
-        sheet_kind="spread",
-        must_include_roles=roles,
-        min_faces=faces,
-        max_faces=faces,
-        scene_type=scene or ("portrait" if faces <= 1 else "couple" if faces == 2 else "group"),
-    )
+@lru_cache(maxsize=1)
+def sheet_data() -> dict:
+    path = DRIVE_DIR / "real_psd_slots.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
 
 
 def _preview(filename: str) -> str:
@@ -60,99 +59,116 @@ def _preview(filename: str) -> str:
     return f"{base}{settings.API_V1_STR}/catalog/previews/{filename}"
 
 
-def _sheet(
-    key: str,
-    filename: str,
-    title: str,
-    holes: list[CatalogSlotContent],
-) -> AvailableTemplateResponse:
+_KEY = re.compile(r"15x28-1[_-](\d+)\b")
+
+
+def sheet_key(value: str | None) -> str | None:
+    """'drive:15x28-1-9', 'drive/15x28-1_9' or a fixture path -> '15x28-1_9'."""
+    m = _KEY.search(str(value or ""))
+    return f"15x28-1_{m.group(1)}" if m else None
+
+
+def key_for(template: dict | None) -> str | None:
+    """Sheet key of a real Drive sheet (ATU detail/list item or drive id)."""
+    if not isinstance(template, dict):
+        return None
+    for field in ("library_key", "folder_path", "id"):
+        key = sheet_key(template.get(field))
+        if key and (DRIVE_DIR / f"design-{key}.png").is_file():
+            return key
+    return None
+
+
+def design_url_for(template: dict | None) -> str | None:
+    """Design artwork URL for a real Drive sheet (ATU detail/list item or drive id)."""
+    key = key_for(template)
+    return _preview(f"design-{key}.png") if key else None
+
+
+def overlay_url_for(key: str | None) -> str | None:
+    """PSD text and ornaments that sit above the photos, as a transparent PNG (only some sheets have any)."""
+    return _preview(f"overlay-{key}.png") if key and (DRIVE_DIR / f"overlay-{key}.png").is_file() else None
+
+
+def sample_preview_url_for(key: str | None) -> str | None:
+    """The sheet filled with real wedding sample photos (scripts/build_real_previews.py)."""
+    return _preview(f"filled-{key}.jpg") if key and (DRIVE_DIR / f"filled-{key}.jpg").is_file() else None
+
+
+@lru_cache(maxsize=1)
+def sample_fills() -> dict:
+    path = DRIVE_DIR / "sample_fills.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def add_samples(key: str | None, slots: list[CatalogSlotContent]) -> list[CatalogSlotContent]:
+    """Attach the sample photo and crop shown in the sample preview to each slot."""
+    fills = sample_fills().get(key or "", {})
+    for slot in slots:
+        if slot.slot_id in fills:
+            slot.sample = fills[slot.slot_id]
+    return slots
+
+
+def _slots(key: str) -> list[CatalogSlotContent]:
+    out = []
+    for i, slot in enumerate(sheet_data().get(key, {}).get("slots", []), 1):
+        box = slot["bbox_norm"]
+        out.append(
+            CatalogSlotContent(
+                slot_id=slot["slot_id"],
+                x_pct=box["x"] * 100,
+                y_pct=box["y"] * 100,
+                width_pct=box["w"] * 100,
+                height_pct=box["h"] * 100,
+                z_index=int(slot.get("z_index", i)),
+                instruction_text=f"Photo area {i:02d}.",
+                sheet_index=0,
+                sheet_kind="spread",
+                mask=slot.get("mask") or rect_mask(),
+            )
+        )
+    return out
+
+
+def _sheet(key: str) -> AvailableTemplateResponse:
+    data = sheet_data().get(key, {})
+    canvas = data.get("canvas") or {"width": 8400, "height": 4500}
+    design = f"design-{key}.png"
     return AvailableTemplateResponse(
-        id=f"drive:{key}",
-        preview_image_url=_preview(filename),
+        id=f"drive:{key.replace('_', '-')}",
+        title=f"Wedding 15×28 · Sheet {SHEET_KEYS.index(key) + 1}",
+        preview_image_url=_preview(f"{key}.png"),
+        design_image_url=_preview(design) if (DRIVE_DIR / design).is_file() else None,
+        sample_preview_url=sample_preview_url_for(key),
+        overlay_image_url=overlay_url_for(key),
         min_sheets=1,
         max_sheets=1,
         orientation="LANDSCAPE",
         version="drive-15x28",
         style_tags=["traditional", "candid"],
         style_family="both",
-        style_type=title,
-        event_type=None,
+        style_type=data.get("source_psd") or key,
+        event_type="Wedding",
         sheet_size="15x28",
         resolution_dpi=300,
         bit_depth=16,
         color_mode="RGB",
         sheet_count=1,
-        canvas_width=8400,
-        canvas_height=4500,
-        slots=holes,
+        canvas_width=int(canvas["width"]),
+        canvas_height=int(canvas["height"]),
+        slots=add_samples(key, _slots(key)),
     )
 
 
 def drive_templates() -> list[AvailableTemplateResponse]:
-    """Five real 15×28 landscape Drive sheets. Works for every event and look."""
-    return [
-        _sheet(
-            "15x28-1-1",
-            "15x28-1_1.png",
-            "1 (1).psd",
-            [_slot("S1", 2, 54, 46, 40, ["bride", "groom"], 2, "Bride and groom, lower left.")],
-        ),
-        _sheet(
-            "15x28-1-5",
-            "15x28-1_5.png",
-            "1 (5).psd",
-            [
-                _slot("S1", 4, 28, 26, 18, ["bride", "groom"], 2, "Bride and groom, wide top.", "couple"),
-                _slot("S2", 4, 48, 26, 18, ["bride_mother", "bride_father"], 2, "Bride's parents, wide middle.", "family"),
-                _slot("S3", 4, 68, 26, 18, ["bride"], 1, "Bride, wide lower band.", "portrait"),
-                _slot("S4", 56, 16, 22, 40, ["groom"], 1, "Groom, right page.", "portrait"),
-            ],
-        ),
-        _sheet(
-            "15x28-1-6",
-            "15x28-1_6.png",
-            "1 (6).psd",
-            [
-                _slot("S1", 0, 0, 48, 42, ["bride", "groom"], 2, "Bride and groom, top left."),
-                _slot("S2", 52, 0, 48, 42, ["groom_father", "groom_mother"], 2, "Groom's parents, top right."),
-                _slot("S3", 2, 50, 22, 22, ["bride"], 1, "Bride portrait, lower left."),
-                _slot("S4", 26, 50, 22, 22, ["groom"], 1, "Groom portrait, lower middle."),
-                _slot("S5", 2, 74, 22, 22, ["bride_mother"], 1, "Bride's mother, bottom left."),
-                _slot("S6", 26, 74, 22, 22, ["bride_father"], 1, "Bride's father, bottom middle."),
-                _slot("S7", 52, 50, 20, 46, ["bride", "groom"], 2, "Couple, tall center."),
-                _slot("S8", 76, 50, 22, 22, ["groom_mother"], 1, "Groom's mother, right top."),
-                _slot("S9", 76, 74, 22, 22, ["groom_father"], 1, "Groom's father, right bottom."),
-            ],
-        ),
-        _sheet(
-            "15x28-1-9",
-            "15x28-1_9.png",
-            "1 (9).psd",
-            [
-                _slot("S1", 4, 16, 22, 36, ["primary"], 2, "Left page, large block."),
-                _slot("S2", 28, 16, 18, 16, ["family"], 1, "Left page, top right of the grid."),
-                _slot("S3", 4, 54, 22, 28, ["family"], 2, "Left page, wide block."),
-                _slot("S4", 28, 34, 18, 14, ["bride_sister"], 1, "Bride's sister, left stack top."),
-                _slot("S5", 28, 50, 18, 14, ["groom_sister"], 1, "Groom's sister, left stack middle."),
-                _slot("S6", 28, 66, 18, 16, ["relative"], 1, "Relative, left stack bottom."),
-                *[
-                    _slot(f"R{i+1}", 56, 2 + i * 12, 40, 10, ["guest"], 1, f"Right page strip {i+1}.")
-                    for i in range(8)
-                ],
-            ],
-        ),
-        _sheet(
-            "15x28-1-10",
-            "15x28-1_10.png",
-            "1 (10).psd",
-            [
-                _slot("S1", 0, 0, 52, 100, ["bride", "groom"], 2, "Bride and groom, full left page.", "couple"),
-                _slot("S2", 56, 3, 40, 30, ["bride_mother", "bride_father"], 2, "Bride's parents, top right.", "family"),
-                _slot("S3", 56, 35, 40, 30, ["bride"], 1, "Bride, middle right.", "portrait"),
-                _slot("S4", 56, 67, 40, 30, ["groom"], 1, "Groom, lower right.", "portrait"),
-            ],
-        ),
-    ]
+    """Five real 15×28 landscape Drive sheets."""
+    return [_sheet(key) for key in SHEET_KEYS if key in sheet_data()]
+
+
+def _is_traditional_candid(look: str | None) -> bool:
+    compact = "".join(ch for ch in (look or "").lower() if ch.isalpha())
+    return compact in {"both", "traditionalcandid", "traditionalandcandid"}
 
 
 def drive_for_filters(
@@ -160,28 +176,22 @@ def drive_for_filters(
     orientation: str | None,
     sheet_size: str | None,
     look: str | None,
+    event_type: str | None = None,
 ) -> list[AvailableTemplateResponse]:
-    if orientation and orientation.upper().startswith("PORT"):
+    """The five Drive sheets belong to exactly one category.
+
+    Wedding, Traditional + Candid, Landscape, 15x28. Any other combination gets none.
+    """
+    if (event_type or "").strip().lower() != "wedding":
+        return []
+    if not _is_traditional_candid(look):
+        return []
+    if not orientation or not orientation.upper().startswith("LAND"):
         return []
     size = norm_size(sheet_size)
     if size and size != "15x28":
         return []
-    # The pack is tagged both, so Traditional, Candid, and combined all use it.
-    _ = look
     return drive_templates()
-
-
-def _mask_for(template_key: str, slot_id: str) -> dict:
-    """PSD layer mask when the file is beside the preview, otherwise the photo window."""
-    psd = Path(__file__).resolve().parent.parent / "static" / "drive" / f"{template_key}.psd"
-    if psd.is_file():
-        for mask in read_psd_masks(psd):
-            if slot_id.lower() in (mask.get("name") or "").lower():
-                return {"kind": mask["kind"], "points": mask["points"]}
-        found = read_psd_masks(psd)
-        if found:
-            return {"kind": found[0]["kind"], "points": found[0]["points"]}
-    return rect_mask()
 
 
 def drive_detail(template_id: str) -> dict | None:
@@ -211,7 +221,7 @@ def drive_detail(template_id: str) -> dict | None:
                     "sheet_index": 0,
                 },
                 "z_index": slot.z_index,
-                "mask": _mask_for(key, slot.slot_id),
+                "mask": slot.mask or rect_mask(),
             }
         )
     return {
@@ -222,6 +232,8 @@ def drive_detail(template_id: str) -> dict | None:
         "sheet_size": "15x28",
         "style_type": match.style_type,
         "preview_url": match.preview_image_url,
+        "design_url": match.design_image_url,
+        "overlay_url": match.overlay_image_url,
         "slots": slots,
         "sheets": [{"sheet_index": 0, "sheet_kind": "spread", "slots": slots}],
         "sheet_count": 1,

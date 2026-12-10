@@ -23,7 +23,15 @@ from .catalog_slots import (
     style_matches_look,
     template_style,
 )
-from .drive_catalog import atu_size_is_real, drive_for_filters
+from .drive_catalog import (
+    add_samples,
+    atu_size_is_real,
+    design_url_for,
+    drive_for_filters,
+    key_for,
+    overlay_url_for,
+    sample_preview_url_for,
+)
 from .template_set_catalog import CategoryError, parse_category
 from .template_set_service import choose_template_source
 
@@ -246,6 +254,7 @@ class AlbumCrudService:
             out.append(
                 AvailableTemplateResponse(
                     id=f"atu:{t.get('id')}",
+                    title=t.get("title") or payload.get("title"),
                     preview_image_url=t.get("preview_url"),
                     min_sheets=int(sheet_count or 1),
                     max_sheets=int(sheet_count or 1) if sheet_count else 999,
@@ -262,14 +271,19 @@ class AlbumCrudService:
                     sheet_count=int(sheet_count) if sheet_count else None,
                     canvas_width=int(canvas_w) if canvas_w else None,
                     canvas_height=int(canvas_h) if canvas_h else None,
-                    slots=compact,
+                    slots=add_samples(key_for(payload) or key_for(t), compact),
                     texts=texts or None,
+                    design_image_url=design_url_for(payload) or design_url_for(t),
+                    sample_preview_url=sample_preview_url_for(key_for(payload) or key_for(t)),
+                    overlay_image_url=overlay_url_for(key_for(payload) or key_for(t)),
                 )
             )
         if out:
             source, rows = choose_template_source([], out)
             return rows if source == "builtin" else out
-        return drive_for_filters(orientation=wanted, sheet_size=explicit_size, look=look)
+        return drive_for_filters(
+            orientation=wanted, sheet_size=explicit_size, look=look, event_type=event.name
+        )
 
     async def _published_sets(self, event_slug: str | None, look: str | None, orientation: str | None, size: str | None):
         if self._sets is None or not event_slug or not look or not orientation or not size:
