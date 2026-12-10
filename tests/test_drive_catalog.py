@@ -78,3 +78,15 @@ def test_every_visible_photo_area_is_a_slot_with_mask_and_design():
 
 def test_cards_have_a_proper_title_in_sheet_order():
     assert [t.title for t in drive_templates()] == [f"Wedding 15×28 · Sheet {i}" for i in range(1, 6)]
+
+
+def test_sheets_carry_sample_preview_and_slot_samples():
+    from app.services.drive_catalog import drive_templates
+
+    sheets = drive_templates()
+    assert all(t.sample_preview_url and t.sample_preview_url.endswith(".jpg") for t in sheets)
+    for t in sheets:
+        photos = [s.sample["photo"] for s in t.slots if s.sample]
+        assert len(photos) == len(t.slots)  # every photo area is filled in the preview
+        assert len(set(photos)) == len(photos)  # no photo twice on a sheet
+    assert [t.overlay_image_url is not None for t in sheets] == [False, True, False, False, False]

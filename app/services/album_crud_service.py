@@ -23,7 +23,15 @@ from .catalog_slots import (
     style_matches_look,
     template_style,
 )
-from .drive_catalog import atu_size_is_real, design_url_for, drive_for_filters
+from .drive_catalog import (
+    add_samples,
+    atu_size_is_real,
+    design_url_for,
+    drive_for_filters,
+    key_for,
+    overlay_url_for,
+    sample_preview_url_for,
+)
 from .template_set_catalog import CategoryError, parse_category
 from .template_set_service import choose_template_source
 
@@ -263,9 +271,11 @@ class AlbumCrudService:
                     sheet_count=int(sheet_count) if sheet_count else None,
                     canvas_width=int(canvas_w) if canvas_w else None,
                     canvas_height=int(canvas_h) if canvas_h else None,
-                    slots=compact,
+                    slots=add_samples(key_for(payload) or key_for(t), compact),
                     texts=texts or None,
                     design_image_url=design_url_for(payload) or design_url_for(t),
+                    sample_preview_url=sample_preview_url_for(key_for(payload) or key_for(t)),
+                    overlay_image_url=overlay_url_for(key_for(payload) or key_for(t)),
                 )
             )
         if out:

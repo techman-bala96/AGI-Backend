@@ -169,8 +169,11 @@ def auto_fill_album(self, album_id: int):
 async def _auto_fill_async(album_id: int):
     from .services.matching import slot_matching_service
     async with AsyncSessionLocal() as db:
+        from .services.real_fill_job import fill_real_psd
         match_repo = SqlAlchemySlotMatchingRepository(db)
-        if not await _fill_from_library(db, album_id):
+        if await fill_real_psd(db, album_id):
+            pass  # real PSD sheets: face and body safe cover crops
+        elif not await _fill_from_library(db, album_id):
             await slot_matching_service.match_slots(album_id, match_repo)
         albums = SqlAlchemyAlbumRepository(db)
         album = await albums.get_by_id(album_id)

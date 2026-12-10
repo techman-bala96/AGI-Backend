@@ -68,15 +68,46 @@ def sheet_key(value: str | None) -> str | None:
     return f"15x28-1_{m.group(1)}" if m else None
 
 
-def design_url_for(template: dict | None) -> str | None:
-    """Design artwork URL for a real Drive sheet (ATU detail/list item or drive id)."""
+def key_for(template: dict | None) -> str | None:
+    """Sheet key of a real Drive sheet (ATU detail/list item or drive id)."""
     if not isinstance(template, dict):
         return None
     for field in ("library_key", "folder_path", "id"):
         key = sheet_key(template.get(field))
         if key and (DRIVE_DIR / f"design-{key}.png").is_file():
-            return _preview(f"design-{key}.png")
+            return key
     return None
+
+
+def design_url_for(template: dict | None) -> str | None:
+    """Design artwork URL for a real Drive sheet (ATU detail/list item or drive id)."""
+    key = key_for(template)
+    return _preview(f"design-{key}.png") if key else None
+
+
+def overlay_url_for(key: str | None) -> str | None:
+    """PSD text and ornaments that sit above the photos, as a transparent PNG (only some sheets have any)."""
+    return _preview(f"overlay-{key}.png") if key and (DRIVE_DIR / f"overlay-{key}.png").is_file() else None
+
+
+def sample_preview_url_for(key: str | None) -> str | None:
+    """The sheet filled with real wedding sample photos (scripts/build_real_previews.py)."""
+    return _preview(f"filled-{key}.jpg") if key and (DRIVE_DIR / f"filled-{key}.jpg").is_file() else None
+
+
+@lru_cache(maxsize=1)
+def sample_fills() -> dict:
+    path = DRIVE_DIR / "sample_fills.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def add_samples(key: str | None, slots: list[CatalogSlotContent]) -> list[CatalogSlotContent]:
+    """Attach the sample photo and crop shown in the sample preview to each slot."""
+    fills = sample_fills().get(key or "", {})
+    for slot in slots:
+        if slot.slot_id in fills:
+            slot.sample = fills[slot.slot_id]
+    return slots
 
 
 def _slots(key: str) -> list[CatalogSlotContent]:
@@ -109,6 +140,8 @@ def _sheet(key: str) -> AvailableTemplateResponse:
         title=f"Wedding 15×28 · Sheet {SHEET_KEYS.index(key) + 1}",
         preview_image_url=_preview(f"{key}.png"),
         design_image_url=_preview(design) if (DRIVE_DIR / design).is_file() else None,
+        sample_preview_url=sample_preview_url_for(key),
+        overlay_image_url=overlay_url_for(key),
         min_sheets=1,
         max_sheets=1,
         orientation="LANDSCAPE",
@@ -124,7 +157,7 @@ def _sheet(key: str) -> AvailableTemplateResponse:
         sheet_count=1,
         canvas_width=int(canvas["width"]),
         canvas_height=int(canvas["height"]),
-        slots=_slots(key),
+        slots=add_samples(key, _slots(key)),
     )
 
 
@@ -200,6 +233,7 @@ def drive_detail(template_id: str) -> dict | None:
         "style_type": match.style_type,
         "preview_url": match.preview_image_url,
         "design_url": match.design_image_url,
+        "overlay_url": match.overlay_image_url,
         "slots": slots,
         "sheets": [{"sheet_index": 0, "sheet_kind": "spread", "slots": slots}],
         "sheet_count": 1,

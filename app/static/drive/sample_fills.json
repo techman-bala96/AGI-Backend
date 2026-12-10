@@ -1,0 +1,430 @@
+{
+  "15x28-1_1": {
+    "photo-02": {
+      "photo": "gen-wc-01-walk",
+      "crop": [
+        0.08247,
+        0.0,
+        0.911,
+        1.0
+      ],
+      "people": 2,
+      "full_body": false
+    },
+    "photo-01": {
+      "photo": "gen-wc-08-family",
+      "crop": [
+        0.0,
+        0.04593,
+        1.0,
+        0.87751
+      ],
+      "people": 7,
+      "full_body": false
+    }
+  },
+  "15x28-1_5": {
+    "photo-06": {
+      "photo": "gen-fullhead-wedding-groom-sherwani",
+      "crop": [
+        0.02118,
+        0.0,
+        0.89572,
+        0.94
+      ],
+      "people": 1,
+      "full_body": true
+    },
+    "photo-07": {
+      "photo": "gen-wedding-couple-wide",
+      "crop": [
+        0.29576,
+        0.0225,
+        0.40941,
+        0.94
+      ],
+      "people": 2,
+      "full_body": true
+    },
+    "photo-02": {
+      "photo": "gen-wedding-groom-portrait",
+      "crop": [
+        0.02745,
+        0.0,
+        0.78041,
+        0.94
+      ],
+      "people": 1,
+      "full_body": true
+    },
+    "photo-01": {
+      "photo": "gen-wt-34-candids",
+      "crop": [
+        0.0,
+        0.02476,
+        1.0,
+        0.93397
+      ],
+      "people": 5,
+      "full_body": true
+    },
+    "photo-03": {
+      "photo": "gen-fullhead-wedding-friends",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.99303
+      ],
+      "people": 3,
+      "full_body": true
+    },
+    "photo-04": {
+      "photo": "gen-fullhead-wedding-couple-walk",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.99303
+      ],
+      "people": 2,
+      "full_body": true
+    },
+    "photo-05": {
+      "photo": "gen-wc-12-thaali",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.99303
+      ],
+      "people": 2,
+      "full_body": true
+    }
+  },
+  "15x28-1_6": {
+    "photo-07": {
+      "photo": "gen-fullhead-wedding-groom-tuxedo",
+      "crop": [
+        0.0,
+        0.05583,
+        1.0,
+        0.77669
+      ],
+      "people": 1,
+      "full_body": false
+    },
+    "photo-01": {
+      "photo": "gen-wedding-couple-wide",
+      "crop": [
+        0.0,
+        0.01106,
+        1.0,
+        0.95577
+      ],
+      "people": 2,
+      "full_body": true
+    },
+    "photo-06": {
+      "photo": "gen-wt-34-candids",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.95577
+      ],
+      "people": 5,
+      "full_body": true
+    },
+    "photo-02": {
+      "photo": "gen-wt-27-thaali",
+      "crop": [
+        0.05529,
+        0.0,
+        0.83406,
+        1.0
+      ],
+      "people": 2,
+      "full_body": false
+    },
+    "photo-03": {
+      "photo": "gen-wc-12-thaali",
+      "crop": [
+        0.04498,
+        0.0,
+        0.83406,
+        1.0
+      ],
+      "people": 2,
+      "full_body": false
+    },
+    "photo-04": {
+      "photo": "gen-wc-13-saptapadi",
+      "crop": [
+        0.02097,
+        0.0,
+        0.83226,
+        1.0
+      ],
+      "people": 5,
+      "full_body": false
+    },
+    "photo-05": {
+      "photo": "gen-fullhead-wedding-friends",
+      "crop": [
+        0.0571,
+        0.0,
+        0.83226,
+        1.0
+      ],
+      "people": 3,
+      "full_body": false
+    },
+    "photo-08": {
+      "photo": "gen-wt-07-couple",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.99015
+      ],
+      "people": 2,
+      "full_body": true
+    },
+    "photo-09": {
+      "photo": "gen-fullhead-wedding-couple-walk",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.99015
+      ],
+      "people": 2,
+      "full_body": true
+    }
+  },
+  "15x28-1_9": {
+    "photo-07": {
+      "photo": "gen-wc-03-thambalam",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.73193
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-01": {
+      "photo": "gen-wt-36-saptapadi",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.61431
+      ],
+      "people": 2,
+      "full_body": false
+    },
+    "photo-02": {
+      "photo": "gen-wc-08-family",
+      "crop": [
+        0.08255,
+        0.0,
+        0.79891,
+        1.0
+      ],
+      "people": 7,
+      "full_body": false
+    },
+    "photo-08": {
+      "photo": "gen-wc-04-mandap",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.32936
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-09": {
+      "photo": "gen-wc-09-venue",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.29648
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-10": {
+      "photo": "gen-wc-10-metti",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.32507
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-11": {
+      "photo": "gen-wc-11-kalasam",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.28789
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-12": {
+      "photo": "gen-wedding-venue-wide",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.36219
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-13": {
+      "photo": "gen-wt-01-venue",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.42276
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-14": {
+      "photo": "gen-wt-03-thambalam",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.36352
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-15": {
+      "photo": "gen-wt-04-mandap",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.3026
+      ],
+      "people": 0,
+      "full_body": false
+    },
+    "photo-05": {
+      "photo": "gen-fullhead-wedding-family",
+      "crop": [
+        0.02687,
+        0.0,
+        0.91705,
+        1.0
+      ],
+      "people": 6,
+      "full_body": false
+    },
+    "photo-03": {
+      "photo": "gen-fullhead-wedding-couple-walk",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.91929
+      ],
+      "people": 2,
+      "full_body": false
+    },
+    "photo-04": {
+      "photo": "gen-fullhead-wedding-friends",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.92172
+      ],
+      "people": 3,
+      "full_body": false
+    },
+    "photo-06": {
+      "photo": "gen-wc-12-thaali",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.92658
+      ],
+      "people": 2,
+      "full_body": false
+    }
+  },
+  "15x28-1_10": {
+    "photo-02": {
+      "photo": "gen-wedding-groom-portrait",
+      "crop": [
+        0.12921,
+        0.0,
+        0.65396,
+        0.94
+      ],
+      "people": 1,
+      "full_body": true
+    },
+    "photo-05": {
+      "photo": "gen-fullhead-wedding-friends",
+      "crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.88254
+      ],
+      "people": 3,
+      "full_body": false
+    },
+    "photo-04": {
+      "photo": "gen-wt-34-candids",
+      "crop": [
+        0.02253,
+        0.0,
+        0.94,
+        0.83108
+      ],
+      "people": 5,
+      "full_body": false
+    },
+    "photo-03": {
+      "photo": "gen-wc-08-family",
+      "crop": [
+        0.0,
+        0.04345,
+        1.0,
+        0.88413
+      ],
+      "people": 7,
+      "full_body": false
+    },
+    "photo-01": {
+      "photo": "gen-wc-12-thaali",
+      "crop": [
+        0.19939,
+        0.0,
+        0.52525,
+        1.0
+      ],
+      "people": 2,
+      "full_body": false
+    }
+  }
+}

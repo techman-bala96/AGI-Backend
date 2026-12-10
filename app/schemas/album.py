@@ -132,6 +132,8 @@ class CatalogSlotContent(BaseModel):
     label: Optional[str] = None
     # Visible outline of the photo area, slot-normalised: {"kind": ..., "points": [[u, v], ...]}.
     mask: Optional[Dict] = None
+    # Sample photo shown in this area of the sample preview: {"photo", "crop", "people", "full_body"}.
+    sample: Optional[Dict] = None
 
 
 # Older name used when passing blank-layout windows through available-templates.
@@ -175,6 +177,10 @@ class AvailableTemplateResponse(BaseModel):
     texts: Optional[List[LayoutTextResponse]] = None
     # The PSD's own artwork (background, text, decorations, empty photo areas).
     design_image_url: Optional[str] = None
+    # The same design filled with real wedding sample photos (face and body safe crops).
+    sample_preview_url: Optional[str] = None
+    # PSD text and ornaments drawn above the photos (transparent PNG), when the sheet has any.
+    overlay_image_url: Optional[str] = None
 
 class SelectTemplateRequest(BaseModel):
     template_id: str

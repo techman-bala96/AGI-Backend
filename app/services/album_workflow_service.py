@@ -38,7 +38,7 @@ from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
 from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
-from .drive_catalog import design_url_for
+from .drive_catalog import design_url_for, key_for, overlay_url_for
 from .slot_mask import fold_u as _page_fold
 from .story_order import chapter_of
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
@@ -208,6 +208,7 @@ class AlbumWorkflowService:
                 "sheet_index": sheet_index,
                 "preview_url": atu_template.get("preview_url"),
                 "design_url": design_url_for(atu_template),
+                "overlay_url": overlay_url_for(key_for(atu_template)),
                 **({"engine_index": meta["engine_index"]} if "engine_index" in meta else {}),
             }
             await self._templates.add_template_sheet(
@@ -754,7 +755,12 @@ class AlbumWorkflowService:
             except Exception:
                 pass
         try:
-            note = await self._fill_slots_in_order(album_id)
+            from .real_fill_job import fill_real_psd
+
+            if await fill_real_psd(self._session, album_id):
+                note = "Auto-filled the PSD sheets."
+            else:
+                note = await self._fill_slots_in_order(album_id)
             current = await self._albums.get_by_id(album_id)
             if current:
                 current.status = "AUTO_FILLED"
