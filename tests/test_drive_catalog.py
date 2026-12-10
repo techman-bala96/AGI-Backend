@@ -1,4 +1,9 @@
-from app.services.drive_catalog import atu_size_is_real, drive_for_filters, norm_size
+from app.services.drive_catalog import (
+    atu_size_is_real,
+    drive_detail,
+    drive_for_filters,
+    drive_templates,
+)
 
 
 def test_placeholder_sizes_are_not_real_by_default(monkeypatch):
@@ -14,11 +19,9 @@ def test_star_allowlist_trusts_every_atu_size(monkeypatch):
     assert atu_size_is_real("12x36")
 
 
-def test_drive_pack_is_landscape_15x28_only():
-    landscape = drive_for_filters(orientation="LANDSCAPE", sheet_size=None, look="both")
-    assert len(landscape) == 5
-    assert {norm_size(t.sheet_size) for t in landscape} == {"15x28"}
-    assert all(t.slots for t in landscape)
-    assert all(t.preview_image_url for t in landscape)
+def test_no_builtin_drive_templates_are_offered():
+    assert drive_for_filters(orientation="LANDSCAPE", sheet_size=None, look="both") == []
     assert drive_for_filters(orientation="PORTRAIT", sheet_size=None, look="traditional") == []
     assert drive_for_filters(orientation="LANDSCAPE", sheet_size="12x30", look="both") == []
+    assert drive_templates() == []
+    assert drive_detail("drive:15x28-1-1") is None
