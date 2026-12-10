@@ -269,7 +269,9 @@ class AlbumCrudService:
         if out:
             source, rows = choose_template_source([], out)
             return rows if source == "builtin" else out
-        return drive_for_filters(orientation=wanted, sheet_size=explicit_size, look=look)
+        return drive_for_filters(
+            orientation=wanted, sheet_size=explicit_size, look=look, event_type=event.name
+        )
 
     async def _published_sets(self, event_slug: str | None, look: str | None, orientation: str | None, size: str | None):
         if self._sets is None or not event_slug or not look or not orientation or not size:
