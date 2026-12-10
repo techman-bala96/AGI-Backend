@@ -585,14 +585,10 @@ def strip_crop(photo: Photo, frame: Frame) -> Fit | None:
             ok = True
             for f in main + minor:
                 hb = head_box(f)
-                if y <= 0.5:
-                    # Band starts at the photo top: only the photo itself can cut the head. The head
-                    # box adds hair above the face, so judge by the face: hair fits when the face
-                    # starts at least 0.3 face-heights below the photo top.
-                    if f[1] < STRIP_HEADROOM_AT_PHOTO_EDGE * f[3]:
-                        ok = False
-                elif hb[1] < y + STRIP_HEADROOM * ch:
-                    ok = False  # the band edge cuts the top of the head
+                # Whole head (hair included) plus headroom inside the band, also when the band
+                # starts at the photo top: then the photo itself may cut the hair.
+                if hb[1] < y + STRIP_HEADROOM * ch:
+                    ok = False
                 if hb[1] + hb[3] > y + ch - 0.04 * ch:
                     ok = False
                 if not _box_in_mask(hb, (0.0, y, cw, ch), frame.mask):
