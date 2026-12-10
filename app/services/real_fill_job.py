@@ -13,12 +13,22 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from .real_fill import Photo, assign, crop_region, detect, frames_for, is_real_psd_sheet
+from .real_fill import Photo, assign, crop_region, detect, frames_for, is_real_psd_sheet, DETAIL_VERSION
 from .storage import storage_service
 
 log = logging.getLogger(__name__)
 
 CACHE_KEY = "subjects_v1"
+
+
+def _detail_bytes(data: bytes) -> dict | None:
+    import cv2
+    import numpy as np
+
+    from .real_fill import detail_profile
+
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    return detail_profile(img) if img is not None else None
 
 
 def _detect_bytes(data: bytes) -> dict | None:
@@ -36,13 +46,20 @@ def _detect_bytes(data: bytes) -> dict | None:
 async def _subjects(img) -> dict | None:
     meta = dict(img.technical_metadata or {})
     cached = meta.get(CACHE_KEY)
-    if isinstance(cached, dict) and cached.get("width"):
+    if isinstance(cached, dict) and cached.get("width") and (cached.get("detail") or {}).get("v") == DETAIL_VERSION:
         return cached
     if not img.storage_path or not storage_service.exists(img.storage_path):
-        return None
+        return cached if isinstance(cached, dict) and cached.get("width") else None
     try:
         data = await asyncio.to_thread(storage_service.get_bytes, img.storage_path)
-        found = await asyncio.to_thread(_detect_bytes, data)
+        if isinstance(cached, dict) and cached.get("width"):
+            # Older cache without the strip detail profile: add only that (fast, no re-detection).
+            found = dict(cached)
+            prof = await asyncio.to_thread(_detail_bytes, data)
+            if prof:
+                found["detail"] = prof
+        else:
+            found = await asyncio.to_thread(_detect_bytes, data)
     except Exception:  # unreadable file: leave it out of the fill
         log.exception("subject detection failed for image %s", img.id)
         return None
@@ -84,6 +101,7 @@ async def fill_real_psd(db, album_id: int) -> bool:
                 faces=[tuple(f) for f in found.get("faces") or []],
                 people=[tuple(p) for p in found.get("people") or []],
                 quality=min(1.0, quality / 100.0 if quality > 1 else quality),
+                detail=found.get("detail"),
             )
         )
     used: set[str] = set()

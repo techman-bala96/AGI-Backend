@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.services.real_fill import Frame, Photo, assign, crop_region, detect  # noqa: E402
+from app.services.real_fill import Frame, Photo, assign, crop_region, detail_profile, detect, DETAIL_VERSION  # noqa: E402
 
 DRIVE = ROOT / "app" / "static" / "drive"
 KEYS = ["15x28-1_1", "15x28-1_5", "15x28-1_6", "15x28-1_9", "15x28-1_10"]
@@ -35,6 +35,8 @@ def load_photos(folder: Path, cache_path: Path | None) -> list[Photo]:
     photos = []
     for path in sorted(folder.glob("*.jpg")):
         found = cache.get(path.name)
+        if found and (found.get("detail") or {}).get("v") != DETAIL_VERSION:
+            found["detail"] = detail_profile(cv2.imread(str(path)))
         if not found:
             img = cv2.imread(str(path))
             found = detect(img)
@@ -48,6 +50,7 @@ def load_photos(folder: Path, cache_path: Path | None) -> list[Photo]:
                 height=found["height"],
                 faces=[tuple(f) for f in found["faces"]],
                 people=[tuple(p) for p in found["people"]],
+                detail=found.get("detail"),
             )
         )
     if cache_path:

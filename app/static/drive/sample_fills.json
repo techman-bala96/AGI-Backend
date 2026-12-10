@@ -205,7 +205,7 @@
   },
   "15x28-1_9": {
     "photo-07": {
-      "photo": "gen-wc-03-thambalam",
+      "photo": "gen-wedding-venue-wide",
       "crop": [
         0.0,
         0.0,
@@ -238,10 +238,10 @@
       "full_body": false
     },
     "photo-08": {
-      "photo": "gen-wc-04-mandap",
+      "photo": "gen-wt-15-mandap",
       "crop": [
         0.0,
-        0.0,
+        0.02794,
         1.0,
         0.32936
       ],
@@ -249,43 +249,43 @@
       "full_body": false
     },
     "photo-09": {
-      "photo": "gen-wc-09-venue",
+      "photo": "gen-fullhead-wedding-couple-walk",
       "crop": [
         0.0,
         0.0,
         1.0,
         0.29648
       ],
-      "people": 0,
+      "people": 2,
       "full_body": false
     },
     "photo-10": {
-      "photo": "gen-wc-10-metti",
+      "photo": "gen-wt-28-saptapadi",
       "crop": [
         0.0,
         0.0,
         1.0,
         0.32507
       ],
-      "people": 0,
+      "people": 2,
       "full_body": false
     },
     "photo-11": {
-      "photo": "gen-wc-11-kalasam",
+      "photo": "gen-wt-32-saptapadi",
       "crop": [
         0.0,
         0.0,
         1.0,
         0.28789
       ],
-      "people": 0,
+      "people": 2,
       "full_body": false
     },
     "photo-12": {
-      "photo": "gen-wedding-venue-wide",
+      "photo": "gen-wt-04-mandap",
       "crop": [
         0.0,
-        0.0,
+        0.05315,
         1.0,
         0.36219
       ],
@@ -293,21 +293,21 @@
       "full_body": false
     },
     "photo-13": {
-      "photo": "gen-wt-01-venue",
+      "photo": "gen-wc-07-couple",
       "crop": [
         0.0,
         0.0,
         1.0,
         0.42276
       ],
-      "people": 0,
+      "people": 2,
       "full_body": false
     },
     "photo-14": {
-      "photo": "gen-wt-03-thambalam",
+      "photo": "gen-wc-09-venue",
       "crop": [
         0.0,
-        0.0,
+        0.14586,
         1.0,
         0.36352
       ],
@@ -315,14 +315,14 @@
       "full_body": false
     },
     "photo-15": {
-      "photo": "gen-wt-04-mandap",
+      "photo": "gen-wt-33-saptapadi",
       "crop": [
         0.0,
         0.0,
         1.0,
         0.3026
       ],
-      "people": 0,
+      "people": 3,
       "full_body": false
     },
     "photo-05": {
@@ -337,7 +337,7 @@
       "full_body": false
     },
     "photo-03": {
-      "photo": "gen-fullhead-wedding-couple-walk",
+      "photo": "gen-wt-07-couple",
       "crop": [
         0.0,
         0.0,
