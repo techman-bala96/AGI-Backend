@@ -47,3 +47,30 @@ def test_every_other_combination_returns_none():
         {"look": None},
     ):
         assert drive_for_filters(**{**ok, **change}) == [], change
+
+
+def test_every_visible_photo_area_is_a_slot_with_mask_and_design():
+    from pathlib import Path
+
+    from app.services.catalog_slots import compact_slot
+    from app.services.drive_catalog import DRIVE_DIR, design_url_for
+
+    counts = {t.style_type: len(t.slots) for t in drive_templates()}
+    assert counts == {"1 (1).psd": 2, "1 (5).psd": 7, "1 (6).psd": 9, "1 (9).psd": 15, "1 (10).psd": 5}
+    for t in drive_templates():
+        assert t.design_image_url and t.design_image_url.endswith(".png")
+        assert (DRIVE_DIR / Path(t.design_image_url).name).is_file()
+        for slot in t.slots:
+            assert slot.mask and slot.mask["kind"] in {"rect", "polygon"}
+            assert all(0 <= u <= 1 and 0 <= v <= 1 for u, v in slot.mask["points"])
+            assert 0 <= slot.x_pct and slot.x_pct + slot.width_pct <= 100.1
+        detail = drive_detail(t.id)
+        assert [s["mask"] for s in detail["slots"]] == [s.mask for s in t.slots]
+        assert detail["design_url"] == t.design_image_url
+    # ATU slots keep their mask through the Gambits card payload.
+    atu_slot = {"slot_name": "photo-01", "bbox_norm": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+                "mask": {"kind": "polygon", "points": [[0, 0], [1, 0], [1, 1], [0, 0.5]]}}
+    assert compact_slot(atu_slot, 8400, 4500, 0)["mask"]["kind"] == "polygon"
+    assert design_url_for({"library_key": "drive/15x28-1_9"}).endswith("design-15x28-1_9.png")
+    assert design_url_for({"folder_path": "fixtures/real_psd_pack/15x28-1_10"}).endswith("design-15x28-1_10.png")
+    assert design_url_for({"id": "something-else"}) is None

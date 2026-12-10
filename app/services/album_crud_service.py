@@ -23,7 +23,7 @@ from .catalog_slots import (
     style_matches_look,
     template_style,
 )
-from .drive_catalog import atu_size_is_real, drive_for_filters
+from .drive_catalog import atu_size_is_real, design_url_for, drive_for_filters
 from .template_set_catalog import CategoryError, parse_category
 from .template_set_service import choose_template_source
 
@@ -264,6 +264,7 @@ class AlbumCrudService:
                     canvas_height=int(canvas_h) if canvas_h else None,
                     slots=compact,
                     texts=texts or None,
+                    design_image_url=design_url_for(payload) or design_url_for(t),
                 )
             )
         if out:

@@ -130,6 +130,8 @@ class CatalogSlotContent(BaseModel):
     requirement: Optional[str] = None
     shot_type: Optional[str] = None
     label: Optional[str] = None
+    # Visible outline of the photo area, slot-normalised: {"kind": ..., "points": [[u, v], ...]}.
+    mask: Optional[Dict] = None
 
 
 # Older name used when passing blank-layout windows through available-templates.
@@ -169,6 +171,8 @@ class AvailableTemplateResponse(BaseModel):
     # Blank layout: window geometry and title/folio placeholders. Sample photos are not part of the template.
     slots: List[CatalogSlotContent] = []
     texts: Optional[List[LayoutTextResponse]] = None
+    # The PSD's own artwork (background, text, decorations, empty photo areas).
+    design_image_url: Optional[str] = None
 
 class SelectTemplateRequest(BaseModel):
     template_id: str

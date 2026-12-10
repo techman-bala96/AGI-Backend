@@ -38,6 +38,7 @@ from ..services.identity_samples import finalize_identity_from_sample_keys
 from ..services.matching import slot_matching_service
 from ..services.slot_brief import build_slot_instructions, rule_fields_from_instructions
 from ..services.storage import storage_service
+from .drive_catalog import design_url_for
 from .slot_mask import fold_u as _page_fold
 from .story_order import chapter_of
 from ..repositories.slot_matching_repository import SqlAlchemySlotMatchingRepository
@@ -206,6 +207,7 @@ class AlbumWorkflowService:
                 "frames": frames,
                 "sheet_index": sheet_index,
                 "preview_url": atu_template.get("preview_url"),
+                "design_url": design_url_for(atu_template),
                 **({"engine_index": meta["engine_index"]} if "engine_index" in meta else {}),
             }
             await self._templates.add_template_sheet(
