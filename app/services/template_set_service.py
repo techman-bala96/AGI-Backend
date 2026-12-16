@@ -1,6 +1,7 @@
 """Create, publish, and read admin template sets."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -267,6 +268,14 @@ class TemplateSetService:
             blueprint = item.blueprint or {}
             extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
             views = file_slot_views(blueprint, row.event_slug) if item.status == "accepted" else []
+            if views and item.psd_path:
+                from .slot_visibility import cached_visible_paths
+
+                shapes = await asyncio.to_thread(cached_visible_paths, item.psd_path, blueprint)
+                for view in views:
+                    shape = shapes.get(view["slot_name"])
+                    if shape is not None:
+                        view["visible"] = shape
             problems.extend(sentences_for(item.filename, views, row.event_slug, extra))
             files.append(
                 {
