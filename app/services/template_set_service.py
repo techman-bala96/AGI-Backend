@@ -33,6 +33,9 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
         from .slot_rules import effective_brief
 
         brief = effective_brief(slot, blueprint)
+        from .slot_rules import layer_info_view
+
+        layer_info = layer_info_view(slot, blueprint, blueprint.get("event_type"))["effective"]
         frames.append(
             {
                 "slot_id": slot.get("slot_name") or f"slot_{index}",
@@ -55,6 +58,7 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
                     "mask_type": slot.get("mask_type"),
                     "treatment": brief.get("treatment") or [],
                     "source": "admin_template_set",
+                    "layer_info": layer_info if layer_info.get("has_info") else None,
                 },
             }
         )
@@ -254,7 +258,7 @@ class TemplateSetService:
 
     async def slot_rules(self, set_id: int) -> dict:
         row = await self._require(set_id)
-        from .slot_rules import file_slot_views, sentences_for, vocabulary
+        from .slot_rules import file_slot_views, layer_info_vocabulary, sentences_for, vocabulary
 
         files = []
         problems = []
@@ -262,7 +266,7 @@ class TemplateSetService:
         for item in row.files or []:
             blueprint = item.blueprint or {}
             extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
-            views = file_slot_views(blueprint) if item.status == "accepted" else []
+            views = file_slot_views(blueprint, row.event_slug) if item.status == "accepted" else []
             problems.extend(sentences_for(item.filename, views, row.event_slug, extra))
             files.append(
                 {
@@ -282,6 +286,7 @@ class TemplateSetService:
             "event": row.event_slug,
             "look": row.look,
             "vocabulary": vocabulary(row.event_slug, extra),
+            "layer_info_vocabulary": layer_info_vocabulary(row.event_slug),
             "extra_subject_tags": extra,
             "files": files,
             "problems": problems,
@@ -329,6 +334,40 @@ class TemplateSetService:
         report["unknown_slots"] = unknown_slots
         report["rejected_tags"] = bad_tags
         return report
+
+    async def save_layer_info(self, set_id: int, file_id: int, slot_name: str, fields: dict) -> dict:
+        """Admin edit of one slot's placing / rule / edit. Applies to every album made from the set."""
+        from .slot_rules import layer_info_view, psd_layer_info, validate_layer_info
+
+        row = await self._require(set_id)
+        target = next((item for item in row.files or [] if item.id == file_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Template file not found")
+        blueprint = dict(target.blueprint or {})
+        slot = next((item for item in blueprint.get("slots") or [] if item.get("slot_name") == slot_name), None)
+        if slot is None:
+            raise HTTPException(status_code=404, detail="Slot not found")
+        overrides = dict(blueprint.get("slot_layer_info_overrides") or {})
+        if fields.get("reset"):
+            overrides.pop(slot_name, None)
+        else:
+            base = psd_layer_info(slot, row.event_slug).get("base_name") or ""
+            info = validate_layer_info(fields, base_name=base, event=row.event_slug)
+            if not info["valid"]:
+                raise HTTPException(status_code=422, detail={"errors": info["errors"]})
+            info["edited_at"] = datetime.now(timezone.utc).isoformat()
+            overrides[slot_name] = info
+        blueprint["slot_layer_info_overrides"] = overrides
+        target.blueprint = blueprint
+        row.version = int(row.version or 1) + 1
+        await self._sets.commit()
+        return {
+            "set_id": set_id,
+            "file_id": file_id,
+            "slot_name": slot_name,
+            "version": int(row.version or 1),
+            "layer_info": layer_info_view(slot, blueprint, row.event_slug),
+        }
 
     async def import_slot_rules(self, set_id: int, payload: bytes, content_type: str) -> dict:
         from .slot_rules import parse_rules_import

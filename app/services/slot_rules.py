@@ -13,6 +13,8 @@ import re
 from typing import Any
 
 from .role_pack_seed import packs_with_shared
+from .slot_layer_info import build_info, edit_presets, parse_layer_info
+from .slot_layer_info import roles_for_event as info_roles_for_event
 from .treatment import known_tokens, parse_treatment, treatment_problems
 
 SUBJECT_TAGS: tuple[str, ...] = (
@@ -189,10 +191,15 @@ def slot_view(slot: dict, canvas: dict, overrides: dict) -> dict[str, Any]:
     }
 
 
-def file_slot_views(blueprint: dict) -> list[dict]:
+def file_slot_views(blueprint: dict, event: str | None = None) -> list[dict]:
     canvas = blueprint.get("canvas") or {}
     overrides = blueprint.get("slot_rule_overrides") or {}
-    return [slot_view(slot, canvas, overrides.get(slot.get("slot_name") or "", {})) for slot in blueprint.get("slots") or []]
+    views = []
+    for slot in blueprint.get("slots") or []:
+        view = slot_view(slot, canvas, overrides.get(slot.get("slot_name") or "", {}))
+        view["layer_info"] = layer_info_view(slot, blueprint, event)
+        views.append(view)
+    return views
 
 
 def sentences_for(
@@ -344,3 +351,41 @@ def normalize_extra_tag(tag: str) -> str | None:
     if _TAG_RE.match(cleaned):
         return cleaned
     return None
+
+
+# ---- Slot layer info: placing / rule / edit from the PSD layer name ----
+
+def psd_layer_info(slot: dict, event: str | None = None) -> dict:
+    """Info parsed at upload; older blueprints fall back to parsing the raw layer name."""
+    stored = slot.get("layer_info")
+    if isinstance(stored, dict) and stored.get("has_info"):
+        return stored
+    raw = (slot.get("slot_brief") or {}).get("raw_layer_name") or slot.get("raw_layer_name")
+    if raw:
+        return parse_layer_info(raw, event=event)
+    return parse_layer_info(None)
+
+
+def layer_info_view(slot: dict, blueprint: dict, event: str | None = None, album_override: dict | None = None) -> dict:
+    """PSD value, template (admin) edit, album (user) edit, and the effective one."""
+    psd = psd_layer_info(slot, event)
+    admin = (blueprint.get("slot_layer_info_overrides") or {}).get(slot.get("slot_name") or "")
+    effective, source = psd, ("psd" if psd.get("has_info") else "none")
+    if admin:
+        effective, source = admin, "template"
+    if album_override:
+        effective, source = album_override, "album"
+    return {"psd": psd, "template_override": admin, "album_override": album_override, "effective": effective, "source": source}
+
+
+def validate_layer_info(fields: dict, *, base_name: str = "", event: str | None = None) -> dict:
+    values = {key: fields.get(key) for key in ("placing", "rule", "edit")}
+    return build_info(values, base_name=base_name, event=event)
+
+
+def layer_info_vocabulary(event: str | None) -> dict:
+    return {
+        "roles": [{"key": key, "label": label} for key, label in info_roles_for_event(event).items()],
+        "edits": edit_presets(),
+        "format": "placing: <shot + framing> | rule: <roles>(<count>) | edit: <edit>",
+    }

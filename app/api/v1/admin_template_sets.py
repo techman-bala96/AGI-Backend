@@ -133,6 +133,20 @@ async def save_slot_rules(
     return await svc.save_slot_rules(set_id, body.get("slots") or [], body.get("extra_subject_tags") or [])
 
 
+@router.put("/{set_id}/templates/{file_id}/slots/{slot_name}/layer-info")
+async def save_slot_layer_info(
+    set_id: int,
+    file_id: int,
+    slot_name: str,
+    request: Request,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    """Change placing / rule / edit for one slot without re-uploading the PSD. Body: {placing, rule, edit} or {reset: true}."""
+    body = await request.json()
+    return await svc.save_layer_info(set_id, file_id, slot_name, body if isinstance(body, dict) else {})
+
+
 @router.get("/{set_id}/slot-rules.csv")
 async def export_slot_rules_csv(
     set_id: int,

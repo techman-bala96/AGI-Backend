@@ -3,7 +3,8 @@ Albums API — HTTP only; AlbumCrudService + AlbumWorkflowService own use-cases 
 """
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
 from ...api.deps import CurrentUser, CurrentUserOptional, get_album_crud_service, get_album_workflow_service
@@ -23,6 +24,8 @@ from ...services.album_crud_service import (
     AtuIntegrationError,
     EventTypeNotFoundError,
 )
+from ...db.session import get_db
+from ...services.album_layer_info import get_album_slot_layer_info, save_album_slot_layer_info
 from ...services.album_workflow_service import AlbumWorkflowService
 from ...worker import celery_app
 
@@ -230,6 +233,30 @@ async def get_slot_briefing(
 ):
     """Pre-upload M2 briefing: instruction_text + slot_brief fields per slot."""
     return await svc.slot_briefing(album_id)
+
+
+@router.get("/{album_id}/slots/{slot_id}/layer-info")
+async def get_slot_layer_info(
+    album_id: int,
+    slot_id: int,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    """Template and album values of placing / rule / edit for one album slot."""
+    return await get_album_slot_layer_info(db, current_user, album_id, slot_id)
+
+
+@router.put("/{album_id}/slots/{slot_id}/layer-info")
+async def put_slot_layer_info(
+    album_id: int,
+    slot_id: int,
+    request: Request,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    """Change placing / rule / edit for this album only. Body: {placing, rule, edit} or {reset: true}."""
+    body = await request.json()
+    return await save_album_slot_layer_info(db, current_user, album_id, slot_id, body if isinstance(body, dict) else {})
 
 
 @router.post("/{album_id}/sync-slot-rules")
