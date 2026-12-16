@@ -372,7 +372,7 @@ def layer_info_view(slot: dict, blueprint: dict, event: str | None = None, album
     admin = (blueprint.get("slot_layer_info_overrides") or {}).get(slot.get("slot_name") or "")
     effective, source = psd, ("psd" if psd.get("has_info") else "none")
     if admin:
-        effective, source = admin, "template"
+        effective, source = admin, ("manifest" if admin.get("origin") == "golden_manifest" else "template")
     if album_override:
         effective, source = album_override, "album"
     return {"psd": psd, "template_override": admin, "album_override": album_override, "effective": effective, "source": source}

@@ -275,7 +275,15 @@ class AlbumWorkflowService:
         await self._replace_album_sheets(album.id)
         sheets_payload = []
         for index, item in enumerate(sorted(accepted, key=lambda file: file.sort_order or 0)):
-            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(item.blueprint or {})})
+            bp = item.blueprint or {}
+            if bp and item.psd_path:
+                from .slot_split import normalize_blueprint
+
+                bp, _ = await asyncio.to_thread(normalize_blueprint, item.psd_path, bp, item.filename)
+                if bp is not item.blueprint:
+                    item.blueprint = bp
+                    item.slot_count = len(bp.get("slots") or [])
+            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(bp)})
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,

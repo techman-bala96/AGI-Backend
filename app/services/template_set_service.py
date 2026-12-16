@@ -264,8 +264,17 @@ class TemplateSetService:
         files = []
         problems = []
         extra: list[str] = []
+        dirty = False
         for item in row.files or []:
             blueprint = item.blueprint or {}
+            if blueprint and item.psd_path and item.status == "accepted":
+                from .slot_split import normalize_blueprint
+
+                blueprint, split_changed = await asyncio.to_thread(normalize_blueprint, item.psd_path, blueprint, item.filename)
+                if split_changed or blueprint is not item.blueprint and blueprint.get("slot_split_version") != (item.blueprint or {}).get("slot_split_version"):
+                    item.blueprint = blueprint
+                    item.slot_count = len(blueprint.get("slots") or [])
+                    dirty = True
             extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
             views = file_slot_views(blueprint, row.event_slug) if item.status == "accepted" else []
             if views and item.psd_path:
@@ -287,6 +296,8 @@ class TemplateSetService:
                     "slots": views,
                 }
             )
+        if dirty:
+            await self._sets.commit()
         return {
             "set_id": row.id,
             "name": row.name,
@@ -442,6 +453,10 @@ class TemplateSetService:
             problems.append(explain_failure(str(exc)))
         else:
             problems.extend(structural_problems(blueprint, category))
+            if blueprint:
+                from .slot_split import normalize_blueprint
+
+                blueprint, _changed = normalize_blueprint(psd_path, blueprint, Path(filename).name)
         preview = folder / "preview.png"
         thumbnail = str(preview) if render_spread_preview(psd_path, blueprint, preview) else None
         canvas = blueprint.get("canvas") or {}

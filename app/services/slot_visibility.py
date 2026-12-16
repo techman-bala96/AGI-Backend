@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 _EDGE = 1400  # mask resolution along the long side
 _ALPHA_ON = 96  # alpha at or above this covers what is below
-_VERSION = 3
+_VERSION = 4
 
 
 def _base_name(name: str) -> str:
@@ -223,6 +223,14 @@ def visible_paths(psd_path: str | Path, blueprint: dict) -> dict[str, dict]:
     used: set[int] = set()
     match: dict[str, int | None] = {}
     for slot in slots:
+        part = slot.get("split_from")
+        if part:
+            # A piece of a layer that was split: share the parent layer.
+            want = _base_name(part.get("layer") or "")
+            match[slot.get("slot_name") or ""] = next(
+                (i for i, (layer, _v) in enumerate(flat) if _base_name(layer.name) == want), None
+            )
+            continue
         info = slot.get("layer_info") or {}
         want = _base_name(info.get("base_name") or (slot.get("slot_brief") or {}).get("raw_layer_name") or "")
         bb = slot.get("bbox") or {}
@@ -257,6 +265,16 @@ def visible_paths(psd_path: str | Path, blueprint: dict) -> dict[str, dict]:
             continue
         own_shape = cov[idx].copy()
         own = cov[idx].copy()
+        part = slot.get("split_from")
+        if part:
+            from .slot_split import component_masks
+
+            pieces = component_masks(cov[idx])
+            k = int(part.get("part") or 0) - 1
+            if not (0 <= k < len(pieces)):
+                continue
+            own_shape = pieces[k].copy()
+            own = pieces[k].copy()
         bb = slot.get("bbox") or {}
         # keep to the slot box the page draws
         x0, y0 = max(0, int(bb.get("x", 0) * sx)), max(0, int(bb.get("y", 0) * sy))
