@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 _EDGE = 1400  # mask resolution along the long side
 _ALPHA_ON = 96  # alpha at or above this covers what is below
-_VERSION = 1
+_VERSION = 3
 
 
 def _base_name(name: str) -> str:
@@ -244,6 +244,7 @@ def visible_paths(psd_path: str | Path, blueprint: dict) -> dict[str, dict]:
             used.add(best)
         match[slot.get("slot_name") or ""] = best
 
+    slot_layers = {i for i in match.values() if i is not None}
     out: dict[str, dict] = {}
     for slot in slots:
         name = slot.get("slot_name") or ""
@@ -254,6 +255,7 @@ def visible_paths(psd_path: str | Path, blueprint: dict) -> dict[str, dict]:
         if not vis or cov[idx] is None:
             out[name] = {"path": "", "stack": idx, "hidden": True}
             continue
+        own_shape = cov[idx].copy()
         own = cov[idx].copy()
         bb = slot.get("bbox") or {}
         # keep to the slot box the page draws
@@ -263,8 +265,29 @@ def visible_paths(psd_path: str | Path, blueprint: dict) -> dict[str, dict]:
         box = np.zeros_like(own)
         box[y0:y1, x0:x1] = True
         own &= box
+        own_shape &= box
         for j in range(idx + 1, len(flat)):
             if cov[j] is not None:
                 own &= ~cov[j]
-        out[name] = {"path": _path_from_mask(own, sx, sy, cw, ch), "stack": idx, "hidden": False}
+        # Only other slots drawn above hide this slot's outline and tint.
+        # Text and small decorations on top are ignored. The frames on top are
+        # closed first, so the thin gaps between neighbouring frames count as
+        # covered and the slot's edge does not show as a dash inside a gap.
+        import cv2
+        above = np.zeros_like(own_shape)
+        for j in slot_layers:
+            if j > idx and cov[j] is not None:
+                above |= cov[j]
+        k = max(3, int(round(width * 0.025)) | 1)
+        closed = cv2.morphologyEx(above.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)) > 0
+        shown = own_shape & ~closed
+        out[name] = {
+            "path": _path_from_mask(own, sx, sy, cw, ch),
+            # the slot's own outer edge, before anything on top is cut away
+            "outline": _path_from_mask(own_shape, sx, sy, cw, ch),
+            # where the slot is not hidden under slots drawn above it
+            "shown": _path_from_mask(shown, sx, sy, cw, ch),
+            "stack": idx,
+            "hidden": False,
+        }
     return out
