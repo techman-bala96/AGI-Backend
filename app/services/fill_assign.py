@@ -33,6 +33,9 @@ class PhotoIn:
     eyes_closed: bool = False
     chapter: str = ""
     taken_at: str = ""
+    # Layer-info fill: series from the photo (e.g. thaali, couple) and words from its name.
+    series: str = ""
+    words: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -60,6 +63,15 @@ class SlotIn:
     compound_group: str = ""
     compound_fill: str = ""
     compound_op: str = "add"
+    # Set from the slot layer info (placing | rule | edit), see layer_info_fill.
+    series: str = ""
+    placing: str = ""
+    placing_words: set[str] = field(default_factory=set)
+    edit: str = ""
+    # Framing from placing as a band of (largest face height / photo height), e.g. full body.
+    framing: tuple[float, float] | None = None
+    unchecked_roles: list[str] = field(default_factory=list)
+    allow_uncovered: bool = False
 
 
 @dataclass
@@ -270,9 +282,22 @@ def image_gate(slot: SlotIn, photo: PhotoIn) -> str | None:
     return None
 
 
-def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
-    """Return score, match kind, missing names. None when the photo cannot be used here."""
-    rejected = image_gate(slot, photo)
+LEAST_BAD_PENALTY = 150.0
+LEAST_BAD_REASONS = {
+    "a face is already cut by the photo edge",
+    "the slot crop would cut a head",
+    "a head or hand falls outside the visible mask",
+    "a face sits on the seam between joined slots",
+    "a face sits on the fold",
+}
+
+
+def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str, list[str]] | None:
+    """Return score, match kind, missing names. None when the photo cannot be used here.
+
+    gate=False skips the image gate (used only for a least-bad fill of a layer-info slot).
+    """
+    rejected = image_gate(slot, photo) if gate else ("unusable file" if photo.culled or photo.corrupt else None)
     if rejected:
         return None
     required = set(slot.required)
@@ -281,7 +306,7 @@ def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
     covered = required & present
     # A photo that contains none of this hole's required people is the wrong role.
     # Leave the hole empty rather than drop the groom into his mother's frame.
-    if required and not covered:
+    if required and not covered and not slot.allow_uncovered:
         return None
     extras = present - required
     kind = "partial"
@@ -320,6 +345,15 @@ def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
         score -= 30
     if slot.chapter and photo.chapter:
         score += 220 if slot.chapter == photo.chapter else -90
+    # Layer info placing: same series wins, so one series stays in neighbouring slots.
+    if slot.series and photo.series:
+        score += 220 if slot.series == photo.series else -90
+    if slot.placing_words and photo.words:
+        score += 15 * len(slot.placing_words & photo.words)
+    if slot.framing and photo.face_boxes:
+        frac = max(h for _x, _y, _w, h in photo.face_boxes) / max(1, photo.height)
+        if slot.framing[0] <= frac <= slot.framing[1]:
+            score += 40
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:
@@ -350,8 +384,11 @@ def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
         return []
     n, m = len(cost), len(cost[0])
     size = max(n, m)
-    inf = 1e12
-    a = [[inf] * size for _ in range(size)]
+    # Padding cells cost 0 (a uniform pad does not change the optimum). A large pad
+    # value overflowed the "inf" sentinel once potentials went negative, so the last
+    # padded row could undo an earlier optimal match.
+    inf = float("inf")
+    a = [[0.0] * size for _ in range(size)]
     for i in range(n):
         for j in range(m):
             a[i][j] = cost[i][j]
@@ -396,7 +433,7 @@ def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
                 break
     pairs = []
     for j in range(1, size + 1):
-        if p[j] and p[j] <= n and j <= m and a[p[j] - 1][j - 1] < inf / 2:
+        if p[j] and p[j] <= n and j <= m:
             pairs.append((p[j] - 1, j - 1))
     return pairs
 
@@ -470,11 +507,20 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
     empty_col = len(usable)
     cost: list[list[float]] = []
     detail: list[list[tuple[float, str, list[str]] | None]] = []
-    for slot in slots:
+    least_bad: dict[tuple[int, int], str] = {}
+    for slot_i, slot in enumerate(slots):
         row_cost = []
         row_detail = []
         for photo in usable:
             scored = _score(slot, photo)
+            if scored is None and slot.allow_uncovered and not slot.optional:
+                # No empty slots: when only the crop would cut a head (or fall outside the
+                # mask), the photo may still be the least-bad fill. Shape and shot rules stay hard.
+                reason = image_gate(slot, photo) or ""
+                soft = _score(slot, photo, gate=False) if reason in LEAST_BAD_REASONS else None
+                if soft is not None:
+                    least_bad[(slot_i, len(row_detail))] = reason
+                    scored = (soft[0] - LEAST_BAD_PENALTY, "partial", soft[2])
             row_detail.append(scored)
             if scored is None:
                 row_cost.append(400.0)
@@ -482,7 +528,8 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
                 row_cost.append(-scored[0])
         # Leaving a required hole empty is worse than a weak positive score.
         # Leaving an optional hole empty beats a weak fill.
-        row_cost.append(-5.0 if slot.optional else 50.0)
+        # A layer-info slot takes any usable photo before it stays empty (no empty slots).
+        row_cost.append(-5.0 if slot.optional else (300.0 if slot.allow_uncovered else 50.0))
         row_detail.append(None)
         cost.append(row_cost)
         detail.append(row_detail)
@@ -532,6 +579,11 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             bits.append("A face in this photo is too small to identify.")
         if slot.look not in ("", "both") and photo.look not in (slot.look, "both", ""):
             bits.append(f"Look mismatch: hole wants {slot.look}, photo is {photo.look}.")
+        if (i, photo_i) in least_bad:
+            bits.append("Least-bad fill: " + (least_bad[(i, photo_i)] or "the photo does not pass the fill checks") + ".")
+            kind = "partial"
+        if slot.unchecked_roles:
+            bits.append("Not checked: " + ", ".join(slot.unchecked_roles) + " (nobody registered for this role); face count only.")
         if not bits and kind == "exact":
             bits.append("")
         placements.append(Placement(slot.id, photo.id, kind, missing, " ".join(b for b in bits if b).strip(), score))

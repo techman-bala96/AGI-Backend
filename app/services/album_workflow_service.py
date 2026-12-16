@@ -645,6 +645,9 @@ class AlbumWorkflowService:
                         compound_op=str(ins.get("compound_op") or "add"),
                     )
                 )
+                from .layer_info_fill import apply_layer_info, effective_info
+
+                needs[-1] = apply_layer_info(needs[-1], effective_info(ins), by_role)
                 slot_by_key[str(slot.id)] = slot
                 order += 1
         return needs, slot_by_key
@@ -917,7 +920,12 @@ class AlbumWorkflowService:
                     compound_op=str(ins.get("compound_op") or "add"),
                 )
             )
+            from .layer_info_fill import apply_layer_info, effective_info
+
+            needs[-1] = apply_layer_info(needs[-1], effective_info(ins), by_role)
             slot_by_key[str(slot.id)] = slot
+
+        from .layer_info_fill import photo_kind_for, series_of, words_of
 
         photos = []
         for img in images:
@@ -936,9 +944,11 @@ class AlbumWorkflowService:
                     culled=img.cull_status in ("culled", "rejected"),
                     low_res=bool(meta.get("low_res")),
                     eyes_closed=bool(meta.get("eyes_closed")),
-                    shot_type="group" if len(boxes) >= 3 else "couple" if len(boxes) == 2 else "portrait" if boxes else "detail",
+                    shot_type=photo_kind_for(series_of(img.filename), len(boxes)),
                     chapter=chapter_of(img.filename),
                     taken_at=str(meta.get("taken_at") or ""),
+                    series=series_of(img.filename),
+                    words=words_of(img.filename),
                 )
             )
         names = {
@@ -958,6 +968,16 @@ class AlbumWorkflowService:
             ins = dict(slot.instructions or {})
             ins["fill"] = {"match": place.match, "missing": place.missing, "warning": place.warning}
             need = next((n for n in needs if n.id == place.slot_id), None)
+            if need and need.edit:
+                from .layer_info_fill import EDIT_PARAMS, edit_ops
+
+                # Edit from the slot layer info, applied by render_engine.apply_ops at render.
+                ins["fill"]["placing"] = need.placing
+                ins["fill"]["series"] = need.series
+                ins["edit"] = {"preset": need.edit, "ops": edit_ops(need.edit)}
+                # The page renderers read slot.edit_params; keep a user's own edit.
+                if not slot.edit_params and need.edit in EDIT_PARAMS:
+                    slot.edit_params = dict(EDIT_PARAMS[need.edit])
             if need and need.compound_group:
                 ins["mask"] = need.mask
                 slot.x_pct, slot.y_pct = need.x_pct, need.y_pct
