@@ -311,7 +311,7 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
     extras = present - required
     kind = "partial"
     if not required:
-        kind = "exact" if slot.min_count <= (len(present) or photo.unregistered_faces or 1) <= slot.max_count else "partial"
+        kind = "exact" if slot.min_count <= (len(present) or photo.unregistered_faces or len(photo.face_boxes) or 1) <= slot.max_count else "partial"
     elif not missing_ids and not extras:
         kind = "exact"
     # Ambiguous twin: do not call it exact.
