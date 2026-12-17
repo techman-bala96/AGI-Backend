@@ -681,7 +681,11 @@ class AlbumWorkflowService:
         if not album or not album.template_id:
             return None
         template = await self._session.get(Template, album.template_id)
-        current_id = ((template.template_json or {}) if template else {}).get("atu_template_id")
+        tj = (template.template_json or {}) if template else {}
+        # A template set the user picked is their layout: fill it, never swap it for a Drive sheet.
+        if getattr(album, "template_set_id", None) or tj.get("source") == "admin_template_set" or tj.get("template_set_id"):
+            return None
+        current_id = tj.get("atu_template_id")
         usable = [p for p in photos if not p.culled and not p.corrupt]
 
         def cover(template_id: str) -> tuple[int, int, float]:
@@ -799,6 +803,52 @@ class AlbumWorkflowService:
                 detail="Auto-fill could not place every photo. The spreads stay editable.",
             )
 
+    async def _tag_faces(self, images: list, idents: list) -> None:
+        """Name the registered people in every photo by comparing face vectors (pixels only).
+
+        Each registered person's vector comes from their face photo(s); each
+        uploaded photo keeps the vectors of its faces from the upload analysis
+        (older uploads are analysed here once). Matches land in
+        technical_metadata.face_identity_ids, which the fill reads as who is in
+        the photo.
+        """
+        import asyncio
+
+        from . import face_identity
+
+        if not await asyncio.to_thread(face_identity.available):
+            return
+        from .fill_assign import MAIN_ROLES
+
+        people: dict[str, object] = {}
+        priors: dict[str, float] = {}
+        for ident in idents:
+            if (ident.role_key or "").lower().startswith("place:"):
+                continue
+            keys = [k for k in (ident.sample_image_ids or []) if isinstance(k, str)]
+            vec = await asyncio.to_thread(_identity_vector_for_keys, tuple(keys)) if keys else None
+            if vec is not None:
+                people[str(ident.id)] = vec
+                if (ident.role_key or "").lower() in MAIN_ROLES:
+                    priors[str(ident.id)] = face_identity.MAIN_PRIOR
+        for img in images:
+            meta = dict(img.technical_metadata or {})
+            faces = face_identity.stored_faces(meta)
+            if faces is None and img.storage_path and storage_service.exists(img.storage_path):
+                try:
+                    data = storage_service.get_bytes(img.storage_path)
+                    record = await asyncio.to_thread(face_identity.photo_faces_bytes, data)
+                except Exception:
+                    record = None
+                if record:
+                    meta.update(record)
+                    faces = face_identity.stored_faces(meta)
+            match = face_identity.match_faces(faces or [], people, priors=priors)
+            meta["face_identity_ids"] = [int(i) for i in match["ids"]]
+            meta["face_match_scores"] = match["scores"]
+            meta["unknown_faces"] = match["unknown"]
+            img.technical_metadata = meta
+
     async def _fill_slots_in_order(self, album_id: int) -> str:
         """Assign each usable photo to at most one hole. Exact people match, else a flagged partial."""
         from sqlalchemy import select
@@ -855,9 +905,12 @@ class AlbumWorkflowService:
             if ident.role_key:
                 by_role.setdefault(ident.role_key, []).append(ident)
 
+        await self._tag_faces(images, idents)
+
         def people_in(img: Image) -> set[str]:
             meta = img.technical_metadata or {}
             tagged = {str(i) for i in (meta.get("identity_ids") or [])}
+            tagged |= {str(i) for i in (meta.get("face_identity_ids") or [])}
             # Only people the app tagged (face match or the user); never the file name.
             return tagged
 
@@ -962,6 +1015,8 @@ class AlbumWorkflowService:
                 PhotoIn(
                     id=str(img.id),
                     people={i for i in present if i not in place_by_id},
+                    # Faces the recognizer saw but could not name still count as heads.
+                    unregistered_faces=int(meta.get("unknown_faces") or 0),
                     face_boxes=boxes,
                     width=int(img.width or meta.get("width") or 1),
                     height=int(img.height or meta.get("height") or 1),
@@ -1154,3 +1209,22 @@ class AlbumWorkflowService:
     async def match_slots(self, album_id: int) -> str:
         match_repo = SqlAlchemySlotMatchingRepository(self._session)
         return await slot_matching_service.match_slots(album_id, match_repo)
+
+
+_IDENTITY_CACHE: dict[tuple, object] = {}
+
+
+def _identity_vector_for_keys(keys: tuple):
+    """ArcFace vector of a registered person from their stored face photo(s), cached per process."""
+    from . import face_identity
+
+    cache_key = (face_identity.MODEL_VERSION, keys)
+    if cache_key not in _IDENTITY_CACHE:
+        samples = []
+        for key in keys:
+            try:
+                samples.append(storage_service.get_bytes(key))
+            except Exception:
+                continue
+        _IDENTITY_CACHE[cache_key] = face_identity.identity_vector_from_bytes(samples) if samples else None
+    return _IDENTITY_CACHE[cache_key]

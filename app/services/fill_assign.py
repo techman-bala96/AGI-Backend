@@ -384,18 +384,22 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
     if required and not covered and not slot.allow_uncovered:
         return None
     extras = present - required
-    kind = "partial"
-    if not required:
-        kind = "exact" if slot.min_count <= (len(present) or photo.unregistered_faces or len(photo.face_boxes) or 1) <= slot.max_count else "partial"
-    elif not missing_ids and not extras:
-        kind = "exact"
-    # Ambiguous twin: do not call it exact.
-    if covered & photo.ambiguous:
-        kind = "partial"
     count = len(present) + photo.unregistered_faces
     if count == 0 and photo.face_boxes:
         count = len(photo.face_boxes)
     count_ok = slot.min_count <= count <= max(slot.max_count, len(required) or slot.max_count)
+    # A group hole (room for more people than it names) may show other registered
+    # people too, e.g. the bride in a family group, as long as the head count fits.
+    group_extras_ok = bool(extras) and slot.max_count > len(required) and count_ok
+    kind = "partial"
+    if not required:
+        # Every head counts: named people plus faces the recognizer could not name.
+        kind = "exact" if slot.min_count <= (count or 1) <= slot.max_count else "partial"
+    elif not missing_ids and (not extras or group_extras_ok):
+        kind = "exact"
+    # Ambiguous twin: do not call it exact.
+    if covered & photo.ambiguous:
+        kind = "partial"
     if required and not missing_ids and not count_ok and len(required) <= slot.max_count:
         kind = "partial"
     score = 0.0

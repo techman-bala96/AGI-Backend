@@ -109,7 +109,9 @@ def assess_bytes(data: bytes, *, filename: str = "") -> dict[str, Any]:
         "low_res": low_res,
     }
     decision = judge(metrics)
+    identity = _face_vectors(im)
     return {
+        **identity,
         **decision,
         "sharpness": round(sharp, 2),
         "exposure": round(exposure, 2),
@@ -123,6 +125,19 @@ def assess_bytes(data: bytes, *, filename: str = "") -> dict[str, Any]:
         "low_res": low_res,
         "orientation": "landscape" if im.width >= im.height else "portrait",
     }
+
+
+def _face_vectors(im: Image.Image) -> dict[str, Any]:
+    """ArcFace vectors of the faces, so the fill can tell who is in the photo (pixels only)."""
+    try:
+        import numpy as np
+
+        from .face_identity import photo_faces
+
+        record = photo_faces(np.array(im)[:, :, ::-1])
+    except Exception:
+        record = None
+    return record or {}
 
 
 def _faces(im: Image.Image) -> list[dict[str, Any]]:
