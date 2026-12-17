@@ -286,7 +286,19 @@ class AlbumWorkflowService:
                 if bp is not item.blueprint:
                     item.blueprint = bp
                     item.slot_count = len(bp.get("slots") or [])
-            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(bp)})
+            from .slot_shape import slot_masks
+
+            shapes = None
+            if any(slot.get("design_path") for slot in bp.get("slots") or []):
+                shapes = {}
+            elif item.psd_path:
+                from .slot_visibility import cached_visible_paths
+
+                try:
+                    shapes = await asyncio.to_thread(cached_visible_paths, item.psd_path, bp)
+                except Exception:  # noqa: BLE001 - a shape we cannot read falls back to the box
+                    shapes = None
+            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(bp, slot_masks(bp, shapes))})
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,
@@ -849,24 +861,8 @@ class AlbumWorkflowService:
         def people_in(img: Image) -> set[str]:
             meta = img.technical_metadata or {}
             tagged = {str(i) for i in (meta.get("identity_ids") or [])}
-            if tagged:
-                return tagged
-            import re
-
-            stem = (img.filename or "").rsplit(".", 1)[0].lower().replace("-", "_").replace(" ", "_")
-            keys = sorted({(ident.role_key or "").lower() for ident in idents if ident.role_key}, key=len, reverse=True)
-            claimed: list[str] = []
-            found = set()
-            for key in keys:
-                if not re.search(rf"(^|_){re.escape(key)}($|_)", stem):
-                    continue
-                if any(key != longer and key in longer for longer in claimed):
-                    continue
-                claimed.append(key)
-                for ident in idents:
-                    if (ident.role_key or "").lower() == key:
-                        found.add(str(ident.id))
-            return found
+            # Only people the app tagged (face match or the user); never the file name.
+            return tagged
 
         sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
         slot_rows = []
@@ -936,7 +932,24 @@ class AlbumWorkflowService:
             needs[-1] = apply_layer_info(needs[-1], effective_info(ins), by_role)
             slot_by_key[str(slot.id)] = slot
 
-        from .layer_info_fill import photo_kind_for, series_of, words_of
+        from .layer_info_fill import photo_kind_for, photo_series, words_of
+
+        role_by_id = {str(ident.id): (ident.role_key or "").lower() for ident in idents}
+        place_by_id = {
+            str(ident.id): f"{(ident.role_key or '')[6:]} {decrypt_pii(ident.label) or ''}".strip()
+            for ident in idents
+            if (ident.role_key or "").lower().startswith("place:")
+        }
+
+        def labels_of(meta: dict) -> list[str]:
+            out: list[str] = []
+            for key in ("scene_labels", "labels", "objects", "tags", "scene"):
+                value = meta.get(key)
+                for item in value if isinstance(value, list) else [value] if value else []:
+                    label = item.get("label") if isinstance(item, dict) else item
+                    if isinstance(label, str) and label:
+                        out.append(label)
+            return out
 
         photos = []
         for img in images:
@@ -944,10 +957,14 @@ class AlbumWorkflowService:
                 continue
             meta = img.technical_metadata or {}
             boxes = [tuple(b) for b in (meta.get("face_boxes") or []) if isinstance(b, (list, tuple)) and len(b) == 4]
+            present = people_in(img)
+            places = [place_by_id[i] for i in present if i in place_by_id]
+            labels = labels_of(meta)
+            series = photo_series({role_by_id.get(i, "") for i in present if i not in place_by_id}, places, labels, len(boxes))
             photos.append(
                 PhotoIn(
                     id=str(img.id),
-                    people=people_in(img),
+                    people={i for i in present if i not in place_by_id},
                     face_boxes=boxes,
                     width=int(img.width or meta.get("width") or 1),
                     height=int(img.height or meta.get("height") or 1),
@@ -955,11 +972,11 @@ class AlbumWorkflowService:
                     culled=img.cull_status in ("culled", "rejected"),
                     low_res=bool(meta.get("low_res")),
                     eyes_closed=bool(meta.get("eyes_closed")),
-                    shot_type=photo_kind_for(series_of(img.filename), len(boxes)),
-                    chapter=chapter_of(img.filename),
+                    shot_type=photo_kind_for(series, len(boxes)),
+                    chapter="",
                     taken_at=str(meta.get("taken_at") or ""),
-                    series=series_of(img.filename),
-                    words=words_of(img.filename),
+                    series=series,
+                    words=words_of(" ".join(places + labels)),
                 )
             )
         names = {
@@ -1008,11 +1025,14 @@ class AlbumWorkflowService:
                 need = next(n for n in needs if n.id == place.slot_id)
                 points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
                 parts = (need.mask or {}).get("parts") if isinstance(need.mask, dict) else None
-                if (points or parts) and boxes:
+                from .fill_assign import cover_crop
+
+                crop = cover_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points, parts)
+                if crop is None and (points or parts) and boxes:
                     from .fill_assign import mask_safe_crop
 
                     crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
-                else:
+                elif crop is None:
                     box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
                     crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
                 if crop:

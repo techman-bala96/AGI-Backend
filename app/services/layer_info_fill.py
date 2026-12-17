@@ -83,6 +83,41 @@ def words_of(text: str | None) -> set[str]:
     return {w for w in _WORD_RE.findall(str(text or "").lower()) if w not in _STOP and len(w) > 2}
 
 
+
+def _rule_role(role_key: str) -> str:
+    key = (role_key or "").lower().split(":")[0].strip()
+    for rule, keys in MAIN_RULE_ROLES.items():
+        if key in keys or key == rule:
+            return rule
+    for rule, keys in SUPPORT_ROLE_KEYS.items():
+        if key in keys or key == rule:
+            return rule
+    if key in ("father", "mother", "brother", "sister", "grandfather", "grandmother", "uncle", "aunt", "cousin", "son", "daughter", "relative", "parent", "parents"):
+        return "fam"
+    return key
+
+
+def photo_series(roles: Iterable[str], places: list[str], labels: list[str], face_count: int) -> str:
+    """Series of a photo from what the app knows about it, never from the file name:
+    objects / places the user registered and tagged, labels from image analysis, then the
+    registered people in it (bride + groom -> couple, family members -> family, ...)."""
+    for text in list(places) + list(labels):
+        series = series_of(text)
+        if series:
+            return series
+    rules = {_rule_role(r) for r in roles if r}
+    if "bride" in rules and "groom" in rules:
+        return "couple" if face_count <= 3 else ("family" if "fam" in rules else "friends" if "frd" in rules else "couple")
+    if "fam" in rules and face_count >= 3:
+        return "family"
+    if "frd" in rules and face_count >= 3:
+        return "friends"
+    if rules == {"groom"} or (rules and rules <= {"groom"} and face_count <= 2):
+        return "groom"
+    if rules == {"bride"} or (rules and rules <= {"bride"} and face_count <= 2):
+        return "bride"
+    return ""
+
 def photo_kind_for(series: str, face_count: int) -> str:
     """Shot type of a photo: a place/decor series is a detail shot even with small people in it."""
     if series in PLACE_SERIES:

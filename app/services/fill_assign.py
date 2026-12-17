@@ -195,6 +195,47 @@ def slot_kind(slot: SlotIn) -> str:
     return "group"
 
 
+
+def cover_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+    mask_points: list | None = None,
+    parts: list | None = None,
+) -> tuple[float, float, float, float] | None:
+    """A loose crop like the golden output: the largest crop with the slot aspect (cover),
+    placed so every face sits inside with headroom, shrunk only when a head would fall
+    outside the slot's visible shape. None when no such crop keeps the people in view."""
+    from .slot_mask import people_inside_mask
+
+    if width <= 0 or height <= 0 or aspect <= 0:
+        return None
+    if width / height > aspect:
+        full_w, full_h = height * aspect, float(height)
+    else:
+        full_w, full_h = float(width), width / aspect
+    if not faces:
+        return ((width - full_w) / 2, (height - full_h) / 2, full_w, full_h)
+    x0 = min(f[0] for f in faces)
+    y0 = min(f[1] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    head = max(f[3] for f in faces)
+    polygon = mask_points if mask_points and len(mask_points) >= 3 else None
+    for scale in (1.0, 0.94, 0.88, 0.8, 0.72):
+        cw, ch = full_w * scale, full_h * scale
+        cx = (x0 + x1) / 2
+        for cy in (y0 - 0.6 * head - 0.12 * ch + ch / 2, (y0 + y1) / 2):
+            x = min(max(0.0, cx - cw / 2), width - cw)
+            y = min(max(0.0, cy - ch / 2), height - ch)
+            if x > x0 + 0.5 or y > max(0.0, y0 - 0.25 * head) + 0.5 or x + cw < x1 - 0.5 or y + ch < y1 - 0.5:
+                continue
+            if (polygon or parts) and people_inside_mask(faces, width, height, (x, y, cw, ch), polygon or [[0, 0], [1, 0], [1, 1], [0, 1]], parts=parts) is not None:
+                continue
+            return (x, y, cw, ch)
+    return None
+
 def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, float, float]], aspect: float, mask_points: list, parts: list | None = None):
     """Grow the crop until every head and hand sits inside the mask, or give up."""
     from .slot_mask import people_inside_mask
@@ -302,6 +343,9 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
         return None
     required = set(slot.required)
     present = set(photo.people)
+    # A slot whose rule asks for people never takes a photo with nobody in it.
+    if slot.min_count >= 1 and slot.shot_type != "detail" and not present and not photo.face_boxes and not photo.unregistered_faces:
+        return None
     missing_ids = sorted(required - present)
     covered = required & present
     # A photo that contains none of this hole's required people is the wrong role.
@@ -517,7 +561,10 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
                 # No empty slots: when only the crop would cut a head (or fall outside the
                 # mask), the photo may still be the least-bad fill. Shape and shot rules stay hard.
                 reason = image_gate(slot, photo) or ""
-                soft = _score(slot, photo, gate=False) if reason in LEAST_BAD_REASONS else None
+                # A place/decor slot may take a photo with people in it when nothing tells the
+                # app what the photo shows (no registered place or object, no analysis label).
+                unknown_place = reason == "detail slot cannot take a people photo" and not photo.series
+                soft = _score(slot, photo, gate=False) if (reason in LEAST_BAD_REASONS or unknown_place) else None
                 if soft is not None:
                     least_bad[(slot_i, len(row_detail))] = reason
                     scored = (soft[0] - LEAST_BAD_PENALTY, "partial", soft[2])

@@ -23,7 +23,9 @@ from .template_set_catalog import CategoryError, normalize_categories, parse_cat
 STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "template-sets"
 
 
-def frames_from_blueprint(blueprint: dict) -> list[dict]:
+def frames_from_blueprint(blueprint: dict, masks: dict | None = None) -> list[dict]:
+    """Album frames for a blueprint. masks: slot_name -> visible-shape mask (slot_shape.slot_masks)."""
+    masks = masks or {}
     canvas = blueprint.get("canvas") or {}
     width = float(canvas.get("width") or 1)
     height = float(canvas.get("height") or 1)
@@ -57,6 +59,7 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
                     "chapter": brief.get("chapter"),
                     "shot_type": brief.get("shot_type"),
                     "mask_type": slot.get("mask_type"),
+                    **({"mask": masks[slot.get("slot_name")]} if slot.get("slot_name") in masks else {}),
                     "treatment": brief.get("treatment") or [],
                     "source": "admin_template_set",
                     "layer_info": layer_info if layer_info.get("has_info") else None,
