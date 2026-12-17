@@ -39,6 +39,9 @@ class PhotoIn:
     # A near-duplicate upload offered only because there are fewer distinct photos
     # than holes. It costs more than any distinct photo and is flagged when used.
     spare: bool = False
+    # Same picture as other uploads (near-duplicate group). One sheet never shows a
+    # picture twice, so two photos of one group are kept on different sheets.
+    group: str = ""
 
 
 # Extra cost of a spare (near-duplicate) frame: a distinct photo always wins when one fits.
@@ -103,6 +106,8 @@ class SlotIn:
     framing: tuple[float, float] | None = None
     unchecked_roles: list[str] = field(default_factory=list)
     allow_uncovered: bool = False
+    # The album sheet (spread) this slot is on.
+    sheet: str = ""
 
 
 @dataclass
@@ -257,18 +262,165 @@ def cover_crop(
     for scale in (1.0, 0.94, 0.88, 0.8, 0.72):
         cw, ch = full_w * scale, full_h * scale
         cx = (x0 + x1) / 2
+        mid = min(max(0.0, cx - cw / 2), width - cw)
+        # Centred on the people first, then slid sideways so a head can move out from
+        # under a photo or frame drawn above this slot (the golden layouts do this).
+        xs = sorted({round(mid, 3)} | {round((width - cw) * i / 8, 3) for i in range(9)}, key=lambda v: abs(v - mid))
         for cy in (y0 - 0.6 * head - 0.12 * ch + ch / 2, (y0 + y1) / 2):
-            x = min(max(0.0, cx - cw / 2), width - cw)
             y = min(max(0.0, cy - ch / 2), height - ch)
-            if x > x0 + 0.5 or y > max(0.0, y0 - 0.25 * head) + 0.5 or x + cw < x1 - 0.5 or y + ch < y1 - 0.5:
-                continue
-            if (polygon or parts) and people_inside_mask(faces, width, height, (x, y, cw, ch), polygon or [[0, 0], [1, 0], [1, 1], [0, 1]], parts=parts) is not None:
-                continue
-            return (x, y, cw, ch)
+            for x in xs:
+                if x > x0 + 0.5 or y > max(0.0, y0 - 0.25 * head) + 0.5 or x + cw < x1 - 0.5 or y + ch < y1 - 0.5:
+                    continue
+                if (polygon or parts) and people_inside_mask(faces, width, height, (x, y, cw, ch), polygon or [[0, 0], [1, 0], [1, 1], [0, 1]], parts=parts) is not None:
+                    continue
+                return (x, y, cw, ch)
     return None
 
+def least_bad_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+) -> tuple[float, float, float, float]:
+    """Always a crop: the largest crop with the slot aspect (cover, never stretched).
+
+    Used when no crop keeps every person whole. Heads win over bodies: the crop is
+    centred on the faces across and keeps the top of the highest head with a little
+    headroom, so a wide strip cuts at the chest, never through a face.
+    """
+    width, height = max(1, int(width)), max(1, int(height))
+    aspect = aspect if aspect > 0 else width / height
+    if width / height > aspect:
+        cw, ch = height * aspect, float(height)
+    else:
+        cw, ch = float(width), width / aspect
+    if not faces:
+        return ((width - cw) / 2, (height - ch) / 2, cw, ch)
+    x0 = min(f[0] for f in faces)
+    y0 = min(f[1] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    head = max(f[3] for f in faces)
+    x = min(max(0.0, (x0 + x1) / 2 - cw / 2), width - cw)
+    top = y0 - 0.45 * head
+    # Keep the faces' middle in view when the strip is tall enough for all of them.
+    if y1 - top <= ch:
+        y = top - max(0.0, (ch - (y1 - top)) * 0.25)
+    else:
+        y = top
+    y = min(max(0.0, y), height - ch)
+    return (x, y, cw, ch)
+
+
+def fill_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+    mask: dict | None = None,
+) -> tuple[float, float, float, float]:
+    """The crop the fill stores for a photo in a slot, in photo pixels (x, y, w, h).
+
+    Loose cover first (golden look), then the widest mask-safe crop, then the tight
+    crop around the people, and last the least-bad cover crop. Always returns a crop.
+    """
+    mask = mask if isinstance(mask, dict) else {}
+    points = mask.get("points") if isinstance(mask.get("points"), list) else None
+    parts = mask.get("parts") if isinstance(mask.get("parts"), list) else None
+    w, h = max(1, int(width)), max(1, int(height))
+    crop = cover_crop(w, h, faces, aspect, points, parts)
+    if crop is None and (points or parts) and faces:
+        crop = mask_safe_crop(w, h, faces, aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
+    if crop is None and faces:
+        box = protected_box(w, h, faces)
+        crop = crop_containing(w, h, box, aspect) if box else None
+    if crop is None:
+        crop = least_bad_crop(w, h, faces, aspect)
+    return crop
+
+
+def crop_zoom(width: int, height: int, crop: tuple[float, float, float, float], aspect: float) -> float:
+    """How much of the full cover crop the stored crop keeps across (1.0 = full cover)."""
+    w, h = max(1, int(width)), max(1, int(height))
+    full_w = h * aspect if w / h > aspect else float(w)
+    return max(0.0, min(1.0, crop[2] / max(1.0, full_w)))
+
+
+def spread_repeats(
+    slots: list[SlotIn],
+    photos: list[PhotoIn],
+    cost: list[list[float]],
+    chosen: dict[int, int],
+    empty_col: int,
+) -> dict[int, int]:
+    """No picture twice on one sheet.
+
+    Near-duplicate uploads of one picture (spare frames) may fill holes on other
+    sheets. When the assignment puts two of them on the same sheet, the cheaper
+    exchange with another sheet (or an unused photo) moves one away.
+    """
+    blocked = 400.0
+    chosen = dict(chosen)
+
+    def group(pi: int) -> str:
+        p = photos[pi]
+        return p.group or p.id
+
+    def sheet_groups(sheet: str, skip: int) -> set[str]:
+        return {
+            group(pi)
+            for si, pi in chosen.items()
+            if si != skip and pi != empty_col and pi < len(photos) and slots[si].sheet == sheet
+        }
+
+    for _ in range(4 * max(1, len(slots))):
+        conflict = None
+        seen: dict[tuple[str, str], int] = {}
+        for si in sorted(chosen):
+            pi = chosen[si]
+            if pi == empty_col or pi >= len(photos) or not slots[si].sheet:
+                continue
+            key = (slots[si].sheet, group(pi))
+            if key in seen:
+                other = seen[key]
+                # Move the dearer of the two (spare frames cost more).
+                conflict = si if cost[si][pi] >= cost[other][chosen[other]] else other
+                break
+            seen[key] = si
+        if conflict is None:
+            break
+        si = conflict
+        pi = chosen[si]
+        here = slots[si].sheet
+        best: tuple[float, int, int | None] | None = None
+        used = {p for p in chosen.values()}
+        for qi in range(len(photos)):
+            if qi in used or cost[si][qi] >= blocked or group(qi) in sheet_groups(here, si):
+                continue
+            delta = cost[si][qi] - cost[si][pi]
+            if best is None or delta < best[0]:
+                best = (delta, qi, None)
+        for sk, pk in chosen.items():
+            if sk == si or pk == empty_col or pk >= len(photos) or slots[sk].sheet == here:
+                continue
+            if cost[si][pk] >= blocked or cost[sk][pi] >= blocked:
+                continue
+            if group(pk) in sheet_groups(here, si) or group(pi) in sheet_groups(slots[sk].sheet, sk):
+                continue
+            delta = cost[si][pk] + cost[sk][pi] - cost[si][pi] - cost[sk][pk]
+            if best is None or delta < best[0]:
+                best = (delta, pk, sk)
+        if best is None:
+            break
+        _delta, qi, sk = best
+        if sk is not None:
+            chosen[sk] = pi
+        chosen[si] = qi
+    return chosen
+
+
 def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, float, float]], aspect: float, mask_points: list, parts: list | None = None):
-    """Grow the crop until every head and hand sits inside the mask, or give up."""
+    """The widest crop (up to full cover) that keeps every head and hand inside the mask, or None."""
     from .slot_mask import people_inside_mask
 
     if not faces:
@@ -288,15 +440,23 @@ def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, floa
     step = w
     while step <= max_w + 1:
         scales.append(step / w)
-        step *= 1.2
+        step *= 1.07
     if not scales or abs(scales[-1] * w - max_w) > 1:
         scales.append(max_w / w)
-    for scale in scales:
-        nw, nh = w * scale, h * scale
-        nx = min(max(0.0, cx - nw / 2), width - nw)
-        ny = min(max(0.0, cy - nh / 2), height - nh)
-        if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points, parts=parts) is None:
-            return (nx, ny, nw, nh)
+    # Loosest first, like the golden output: the widest crop that still keeps every
+    # head and hand inside the mask, not the tightest one around the faces.
+    # At each size, slide the crop (nearest to the people first) so heads move out
+    # from under a frame or another photo drawn above this slot.
+    for scale in sorted(scales, reverse=True):
+        nw, nh = min(w * scale, float(width)), min(h * scale, float(height))
+        mid_x = min(max(0.0, cx - nw / 2), width - nw)
+        mid_y = min(max(0.0, cy - nh / 2), height - nh)
+        xs = sorted({round(mid_x, 3)} | {round((width - nw) * i / 8, 3) for i in range(9)}, key=lambda v: abs(v - mid_x))
+        ys = sorted({round(mid_y, 3)} | {round((height - nh) * i / 4, 3) for i in range(5)}, key=lambda v: abs(v - mid_y))
+        tries = sorted(((nx, ny) for nx in xs for ny in ys), key=lambda t: abs(t[0] - mid_x) + abs(t[1] - mid_y))
+        for nx, ny in tries:
+            if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points, parts=parts) is None:
+                return (nx, ny, nw, nh)
     return None
 
 
@@ -433,6 +593,11 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
         frac = max(h for _x, _y, _w, h in photo.face_boxes) / max(1, photo.height)
         if slot.framing[0] <= frac <= slot.framing[1]:
             score += 40
+    if photo.face_boxes and photo.width > 1 and photo.height > 1:
+        # Framing like the golden output: a loose crop that shows the whole photo
+        # wins over a tight zoom on one face (which cuts hair and looks pixelated).
+        zoom = crop_zoom(photo.width, photo.height, fill_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, slot.mask), slot.aspect)
+        score += 60 * zoom - (90 if zoom < 0.5 else 0)
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:
@@ -616,6 +781,7 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
         cost.append(row_cost)
         detail.append(row_detail)
     chosen = {slot_i: photo_i for slot_i, photo_i in hungarian_min(cost)} if cost else {}
+    chosen = spread_repeats(slots, usable, cost, chosen, empty_col)
     used: set[int] = set()
     placements: list[Placement] = []
     for i, slot in enumerate(slots):

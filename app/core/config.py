@@ -11,7 +11,7 @@ _env_file = _backend_dir / ".env"
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Album Generation Intelligence"
+    PROJECT_NAME: str = "Album Intelligence"
     API_V1_STR: str = "/api/v1"
 
     # Environment: development | staging | production (affects strictness, logging, backups)

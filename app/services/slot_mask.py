@@ -139,7 +139,16 @@ def people_inside_mask(
             u, v = crop_to_slot(px, py, crop)
             if u < -0.02 or v < -0.02 or u > 1.02 or v > 1.02:
                 return "the crop cuts hair, an ear or a shoulder"
-            if not _inside_visible(u, v, poly, parts, headroom):
+            # Where the crop runs to the photo's own edge, a head close to that edge
+            # was shot that way; the crop does not cut it, so only require it inside.
+            cx, cy, cw, ch = crop
+            at_photo_edge = (
+                (cy <= 0.5 and v < headroom)
+                or (cx <= 0.5 and u < headroom)
+                or (cx + cw >= width - 0.5 and u > 1 - headroom)
+                or (cy + ch >= height - 0.5 and v > 1 - headroom)
+            )
+            if not _inside_visible(u, v, poly, parts, 0.0 if at_photo_edge else headroom):
                 return "a head or hand falls outside the visible mask"
     return None
 

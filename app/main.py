@@ -189,7 +189,7 @@ app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_driv
 
 @app.get("/")
 async def root():
-    return {"message": "Album Generation Intelligence"}
+    return {"message": "Album Intelligence"}
 
 
 @app.get("/health")

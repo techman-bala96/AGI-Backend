@@ -5,6 +5,7 @@ real footage and mixes uploaded songs with ffmpeg — it is not a photo slidesho
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 from datetime import datetime, timezone
@@ -14,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..db.session import AsyncSessionLocal
-from ..models.models import Album, FilmEdit, FilmRenderJob, FootageClip, Image, RenderJob, Sheet, SongTrack
+from ..models.models import Album, FilmEdit, FilmRenderJob, FootageClip, Image, RenderJob, Sheet, SongTrack, TemplateSetFile
 from .storage import storage_service
 
 
@@ -107,7 +108,7 @@ def _print_px(album) -> tuple[int, int]:
 
 
 async def render_album_pdf(album_id: int, job_id: int) -> None:
-    from PIL import Image as PILImage, ImageDraw
+    from PIL import Image as PILImage, ImageOps
 
     async with AsyncSessionLocal() as session:
         job = await session.get(RenderJob, job_id)
@@ -124,73 +125,89 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                 )
             ).scalars().unique().all()
             page_w, page_h = _print_px(album)
-            preview_dir = Path(__file__).resolve().parent.parent / "static" / "drive"
+            from io import BytesIO
+
+            from .print_page import cover_fit, hex_colour, path_mask, place, psd_base, tint_design
+            from .slot_mask import fold_u as page_fold
+            from .spread_qa import audit_placed_slot
+
+            files: list[TemplateSetFile] = []
+            if album.template_set_id:
+                files = list(
+                    (
+                        await session.execute(
+                            select(TemplateSetFile)
+                            .where(TemplateSetFile.set_id == album.template_set_id, TemplateSetFile.status == "accepted")
+                            .order_by(TemplateSetFile.sort_order)
+                        )
+                    ).scalars()
+                )
+            bg = album.background_config or {}
+            overrides = bg.get("per_sheet_overrides") or {}
             pages = []
             qa_notes: list[str] = []
-            for sheet in sheets:
-                page = PILImage.new("RGB", (page_w, page_h), (243, 238, 230))
-                preview_name = str((sheet.layout_json or {}).get("preview_url") or "").rsplit("/", 1)[-1]
-                preview_path = preview_dir / preview_name
-                if preview_name and preview_path.is_file():
-                    bg = PILImage.open(preview_path).convert("RGB").resize((page_w, page_h))
-                    page.paste(bg, (0, 0))
-                draw = ImageDraw.Draw(page)
+            for index, sheet in enumerate(sheets):
+                order = sheet.order if sheet.order is not None else index
+                item = files[order] if 0 <= order < len(files) else None
+                blueprint = (item.blueprint if item else None) or {}
+                psd_path = item.psd_path if item else None
+                # The PSD design itself: artwork, text, borders and paper as designed.
+                page = await asyncio.to_thread(psd_base, psd_path, page_w, page_h, item.thumbnail_path if item else None)
+                shapes: dict = {}
+                if psd_path:
+                    from .slot_visibility import cached_visible_paths
+
+                    try:
+                        shapes = await asyncio.to_thread(cached_visible_paths, psd_path, blueprint)
+                    except Exception:
+                        shapes = {}
+                for bslot in blueprint.get("slots") or []:
+                    if bslot.get("design_path"):
+                        shapes[bslot.get("slot_name")] = {"path": bslot["design_path"], "hidden": False}
+                windows: dict[int, object] = {}
                 for slot in sheet.slots or []:
-                    x = int((slot.x_pct or 0) / 100 * page_w)
-                    y = int((slot.y_pct or 0) / 100 * page_h)
-                    w = max(1, int((slot.width_pct or 0) / 100 * page_w))
-                    h = max(1, int((slot.height_pct or 0) / 100 * page_h))
-                    if slot.image_id:
-                        img_row = await session.get(Image, slot.image_id)
-                        if img_row and storage_service.exists(img_row.storage_path):
-                            raw = storage_service.get_bytes(img_row.storage_path)
-                            from io import BytesIO
-                            photo = PILImage.open(BytesIO(raw))
-                            photo = _apply_edit(photo, {**(img_row.edit_params or {}), **(slot.edit_params or {}), "crop": slot.crop_data or (img_row.edit_params or {}).get("crop"), "rotation": slot.rotation or 0})
-                            photo = photo.convert("RGBA").resize((w, h))
-                            instructions = slot.instructions if isinstance(slot.instructions, dict) else {}
-                            mask = instructions.get("mask") if isinstance(instructions.get("mask"), dict) else {}
-                            points = mask.get("points") if isinstance(mask.get("points"), list) else None
-                            parts = mask.get("parts") if isinstance(mask.get("parts"), list) else None
-                            if parts or (points and len(points) >= 3):
-                                alpha = PILImage.new("L", (w, h), 0)
-                                pen = ImageDraw.Draw(alpha)
-                                if parts:
-                                    for part in parts:
-                                        if part.get("op") == "subtract":
-                                            continue
-                                        pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in part.get("points") or []], fill=255)
-                                    for part in parts:
-                                        if part.get("op") != "subtract":
-                                            continue
-                                        pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in part.get("points") or []], fill=0)
-                                else:
-                                    pen.polygon([(float(p[0]) * w, float(p[1]) * h) for p in points], fill=255)
-                                photo.putalpha(alpha)
-                                page.paste(photo, (x, y), photo)
-                            else:
-                                page.paste(photo.convert("RGB"), (x, y))
-                            from io import BytesIO
-                            from .spread_qa import audit_placed_slot
-
-                            slot_jpeg = BytesIO()
-                            photo.convert("RGB").save(slot_jpeg, format="JPEG", quality=90)
-                            from .slot_mask import fold_u as page_fold
-
-                            problems = audit_placed_slot(
-                                slot_jpeg.getvalue(),
-                                shot=str(instructions.get("shot_type") or instructions.get("scene_type") or ""),
-                                min_faces=int(instructions.get("min_faces") or 0),
-                                max_faces=int(instructions.get("max_faces") if instructions.get("max_faces") is not None else 99),
-                                mask_points=points,
-                                fold_u=page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
-                            )
-                            if problems:
-                                # Placement quality is advisory: the fill already flags partial matches for review,
-                                # and a proof must still render so the user can check and fix the slot.
-                                qa_notes.append(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))
-                            continue
-                    draw.rectangle([x, y, x + w, y + h], outline=(80, 70, 60))
+                    shape = shapes.get(slot.slot_id_in_layout or "") or {}
+                    windows[slot.id] = path_mask(shape.get("path"), page_w, page_h) if not shape.get("hidden") else None
+                sheet_bg = overrides.get(sheet.order) or overrides.get(str(sheet.order)) or {}
+                colour = hex_colour(sheet_bg.get("hex") or sheet_bg.get("rgb") or bg.get("global_default_hex") or bg.get("global_default_rgb"))
+                page = tint_design(page, colour, [w for w in windows.values() if w is not None])
+                # Paint order of the PSD: lower slots first.
+                ordered = sorted(sheet.slots or [], key=lambda s: int((shapes.get(s.slot_id_in_layout or "") or {}).get("stack") or 0))
+                for slot in ordered:
+                    if slot.status == "HIDDEN" or not slot.image_id:
+                        continue
+                    x = int(round((slot.x_pct or 0) / 100 * page_w))
+                    y = int(round((slot.y_pct or 0) / 100 * page_h))
+                    w = max(1, min(page_w - x, int(round((slot.width_pct or 0) / 100 * page_w))))
+                    h = max(1, min(page_h - y, int(round((slot.height_pct or 0) / 100 * page_h))))
+                    img_row = await session.get(Image, slot.image_id)
+                    if not img_row or not storage_service.exists(img_row.storage_path):
+                        continue
+                    photo = PILImage.open(BytesIO(storage_service.get_bytes(img_row.storage_path)))
+                    photo = ImageOps.exif_transpose(photo)
+                    edits = {**(img_row.edit_params or {}), **(slot.edit_params or {}), "rotation": slot.rotation or 0}
+                    edits.pop("crop", None)
+                    photo = _apply_edit(photo, edits)
+                    crop = slot.crop_data or (img_row.edit_params or {}).get("crop")
+                    fitted = cover_fit(photo, crop if isinstance(crop, dict) else None, w, h)
+                    place(page, fitted, (x, y, w, h), windows.get(slot.id))
+                    instructions = slot.instructions if isinstance(slot.instructions, dict) else {}
+                    mask = instructions.get("mask") if isinstance(instructions.get("mask"), dict) else {}
+                    points = mask.get("points") if isinstance(mask.get("points"), list) else None
+                    slot_jpeg = BytesIO()
+                    fitted.save(slot_jpeg, format="JPEG", quality=90)
+                    problems = audit_placed_slot(
+                        slot_jpeg.getvalue(),
+                        shot=str(instructions.get("shot_type") or instructions.get("scene_type") or ""),
+                        min_faces=int(instructions.get("min_faces") or 0),
+                        max_faces=int(instructions.get("max_faces") if instructions.get("max_faces") is not None else 99),
+                        mask_points=points,
+                        fold_u=page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
+                    )
+                    if problems:
+                        # Placement quality is advisory: the fill already flags partial matches for review,
+                        # and a proof must still render so the user can check and fix the slot.
+                        qa_notes.append(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))
                 pages.append(page)
             if not pages:
                 pages.append(PILImage.new("RGB", (page_w, page_h), (243, 238, 230)))

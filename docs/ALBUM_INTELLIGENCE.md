@@ -1,4 +1,4 @@
-# Album Generation Intelligence
+# Album Intelligence
 
 Template-based album design for events. An admin (or any user) prepares a template set once; every album then follows the same eight steps, from choosing the event to exporting print files.
 

@@ -663,6 +663,7 @@ class AlbumWorkflowService:
                         compound_group=str(ins.get("compound_group") or ""),
                         compound_fill=str(ins.get("compound_fill") or ""),
                         compound_op=str(ins.get("compound_op") or "add"),
+                        sheet=str(slot.sheet_id or ""),
                     )
                 )
                 from .layer_info_fill import apply_layer_info, effective_info
@@ -975,6 +976,7 @@ class AlbumWorkflowService:
                     compound_group=str(ins.get("compound_group") or ""),
                     compound_fill=str(ins.get("compound_fill") or ""),
                     compound_op=str(ins.get("compound_op") or "add"),
+                    sheet=str(slot.sheet_id or ""),
                 )
             )
             from .layer_info_fill import apply_layer_info, effective_info
@@ -1029,6 +1031,7 @@ class AlbumWorkflowService:
                     taken_at=str(meta.get("taken_at") or ""),
                     series=series,
                     words=words_of(" ".join(places + labels)),
+                    group=str(meta.get("duplicate_of") or img.id),
                 )
             )
         names = {
@@ -1087,28 +1090,19 @@ class AlbumWorkflowService:
                 meta = img.technical_metadata or {}
                 boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
                 need = next(n for n in needs if n.id == place.slot_id)
-                points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
-                parts = (need.mask or {}).get("parts") if isinstance(need.mask, dict) else None
-                from .fill_assign import cover_crop
+                from .fill_assign import fill_crop
 
-                crop = cover_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points, parts)
-                if crop is None and (points or parts) and boxes:
-                    from .fill_assign import mask_safe_crop
-
-                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
-                elif crop is None:
-                    box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
-                    crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
-                if crop:
-                    x, y, w, h = crop
-                    slot.crop_data = {
-                        "x": round(x / img.width * 100, 3),
-                        "y": round(y / img.height * 100, 3),
-                        "width": round(w / img.width * 100, 3),
-                        "height": round(h / img.height * 100, 3),
-                    }
+                crop = fill_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, need.mask)
+                x, y, w, h = crop
+                slot.crop_data = {
+                    "x": round(x / img.width * 100, 3),
+                    "y": round(y / img.height * 100, 3),
+                    "width": round(w / img.width * 100, 3),
+                    "height": round(h / img.height * 100, 3),
+                }
             else:
                 slot.image_id = None
+                slot.crop_data = None
                 slot.status = "HIDDEN" if place.match == "hidden" else "EMPTY"
             if place.warning and "smaller template" in place.warning:
                 note = place.warning

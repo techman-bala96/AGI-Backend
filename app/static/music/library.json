@@ -3,7 +3,7 @@
     "id": "wedding-bed",
     "title": "Mandap evening",
     "events": ["wedding", "reception", "engagement"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "wedding.wav"
   },
@@ -11,7 +11,7 @@
     "id": "birthday-bed",
     "title": "Afternoon lamp",
     "events": ["birthday", "anniversary"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "birthday.wav"
   },
@@ -19,7 +19,7 @@
     "id": "family-bed",
     "title": "Courtyard",
     "events": ["baby-shower", "valaikappu", "maternity", "annaprasanam", "housewarming", "upanayanam", "naming"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "family.wav"
   }

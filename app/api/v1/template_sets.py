@@ -1,4 +1,4 @@
-"""Published template sets for album generation. Drafts are not listed here."""
+"""Published template sets for albums. Drafts are not listed here."""
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
