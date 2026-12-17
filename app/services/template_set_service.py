@@ -18,7 +18,7 @@ from .admin_quality_gate import structural_problems
 from .ingest_messages import explain_failure
 from .psd_ingest import ingest_psd, write_bytes
 from .spread_preview import render_spread_preview
-from .template_set_catalog import CategoryError, parse_category
+from .template_set_catalog import CategoryError, normalize_categories, parse_category
 
 STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "template-sets"
 
@@ -132,6 +132,10 @@ class TemplateSetService:
         size: str,
         payloads: list[tuple[str, bytes]],
         user_id: int | None,
+        categories: list[str] | str | None = None,
+        visibility: str = "global",
+        design: dict | None = None,
+        auto_ready: bool = False,
     ) -> TemplateSetCreateResult:
         try:
             category = parse_category(event=event, look=look, orientation=orientation, size=size)
@@ -139,13 +143,18 @@ class TemplateSetService:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not name.strip():
             raise HTTPException(status_code=400, detail="name is required")
-        files = psd_members(payloads)
+        files = psd_members(payloads) if payloads else []
+        if not files and not design:
+            raise HTTPException(status_code=400, detail="Add at least one PSD or a design")
         row = TemplateSet(
             name=name.strip(),
             event_slug=category["event"],
             look=category["look"],
             orientation=category["orientation"],
             sheet_size=category["size"],
+            categories=normalize_categories(categories),
+            visibility="private" if visibility == "private" else "global",
+            owner_user_id=user_id,
             version=1,
             status="draft",
             created_by=user_id,
@@ -153,7 +162,14 @@ class TemplateSetService:
         await self._sets.add(row)
         await self._sets.flush()
         await self._store_files(row, files, category, start=0)
+        if design:
+            await self._store_design(row, design, category, start=len(files))
         await self._sets.commit()
+        if auto_ready:
+            try:
+                await self.set_status(row.id, "published")
+            except HTTPException:
+                pass
         loaded = await self._sets.get(row.id)
         result = TemplateSetCreateResult(**set_response(loaded, file_urls=self._urls(loaded)).model_dump())
         result.accepted = sum(1 for item in result.files if item.status == "accepted")
@@ -229,15 +245,44 @@ class TemplateSetService:
         loaded = await self._sets.get(set_id)
         return set_response(loaded, file_urls=self._urls(loaded)).model_dump()
 
+    async def set_tags(self, set_id: int, *, event: str, categories) -> dict:
+        """Change the event and sub-categories a set is filed under."""
+        from .template_set_catalog import normalize_event
+
+        row = await self._require(set_id)
+        try:
+            row.event_slug = normalize_event(event)
+        except CategoryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        row.categories = normalize_categories(categories)
+        await self._sets.commit()
+        loaded = await self._sets.get(set_id)
+        return set_response(loaded, file_urls=self._urls(loaded)).model_dump()
+
+    async def ready_sets(self, *, event: str, categories: list[str] | None = None, viewer_id: int | None = None) -> list[dict]:
+        """Published sets for one event that this viewer may see; more shared categories come first."""
+        rows = await self._sets.list_sets(event=event, status="published", viewer_id=viewer_id)
+        wanted = set(normalize_categories(categories))
+        scored = []
+        for index, row in enumerate(rows):
+            overlap = len(wanted & set(row.categories or [])) if wanted else 0
+            scored.append((-overlap, index, row))
+        scored.sort(key=lambda item: (item[0], item[1]))
+        return [set_response(row, file_urls=self._urls(row, public=True)).model_dump() for _, _, row in scored]
+
     async def delete(self, set_id: int) -> None:
         row = await self._require(set_id)
         if row.status == "published":
             raise HTTPException(status_code=409, detail="Unpublish the set before deleting it")
         await self._sets.delete(row)
 
-    async def get(self, set_id: int, *, published_only: bool) -> dict:
+    @staticmethod
+    def visible_to(row, viewer_id: int | None) -> bool:
+        return (getattr(row, "visibility", None) or "global") != "private" or (viewer_id is not None and row.owner_user_id == viewer_id)
+
+    async def get(self, set_id: int, *, published_only: bool, viewer_id: int | None = None, check_owner: bool = True) -> dict:
         row = await self._sets.get(set_id)
-        if row is None or (published_only and row.status != "published"):
+        if row is None or (published_only and row.status != "published") or (check_owner and not self.visible_to(row, viewer_id)):
             raise HTTPException(status_code=404, detail="Template set not found")
         return set_response(row, file_urls=self._urls(row, public=published_only)).model_dump()
 
@@ -245,9 +290,9 @@ class TemplateSetService:
         rows = await self._sets.list_sets(**filters)
         return [set_response(row, file_urls=self._urls(row, public=filters.get("status") == "published")).model_dump() for row in rows]
 
-    async def thumbnail_path(self, set_id: int, file_id: int, *, published_only: bool) -> Path:
+    async def thumbnail_path(self, set_id: int, file_id: int, *, published_only: bool, viewer_id: int | None = None, check_owner: bool = True) -> Path:
         row = await self._sets.get(set_id)
-        if row is None or (published_only and row.status != "published"):
+        if row is None or (published_only and row.status != "published") or (check_owner and not self.visible_to(row, viewer_id)):
             raise HTTPException(status_code=404, detail="Template set not found")
         target = next((item for item in row.files or [] if item.id == file_id), None)
         if target is None or not target.thumbnail_path:
@@ -277,6 +322,12 @@ class TemplateSetService:
                     dirty = True
             extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
             views = file_slot_views(blueprint, row.event_slug) if item.status == "accepted" else []
+            design_paths = {slot.get("slot_name"): slot for slot in blueprint.get("slots") or [] if slot.get("design_path")}
+            for view in views:
+                slot = design_paths.get(view["slot_name"])
+                if slot is not None:
+                    path = slot["design_path"]
+                    view["visible"] = {"path": path, "stack": int(slot.get("z_index") or 0), "hidden": False, "outline": path, "shown": path}
             if views and item.psd_path:
                 from .slot_visibility import cached_visible_paths
 
@@ -440,6 +491,32 @@ class TemplateSetService:
                     slot_count=report["slot_count"],
                 )
             )
+
+    async def _store_design(self, row: TemplateSet, design: dict, category: dict, start: int) -> None:
+        from .template_design import design_to_blueprint, render_design_preview
+
+        name = str(design.get("name") or row.name or "Template")[:80]
+        folder = STORAGE_ROOT / str(row.id) / f"{start:02d}-design"
+        blueprint = design_to_blueprint(design, category)
+        preview = folder / "preview.png"
+        render_design_preview(design, preview)
+        problems = [] if blueprint["slots"] else ["The design has no slot layer. Add at least one slot."]
+        await self._sets.add_file(
+            TemplateSetFile(
+                set_id=row.id,
+                filename=f"{name}.design.json",
+                sort_order=start,
+                status="rejected" if problems else "accepted",
+                problems=problems,
+                psd_path=None,
+                thumbnail_path=str(preview),
+                blueprint=blueprint,
+                canvas_width=blueprint["canvas"]["width"],
+                canvas_height=blueprint["canvas"]["height"],
+                dpi=blueprint["resolution_dpi"],
+                slot_count=len(blueprint["slots"]),
+            )
+        )
 
     def _inspect(self, filename: str, payload: bytes, set_id: int, order: int, category: dict) -> dict:
         folder = STORAGE_ROOT / str(set_id) / f"{order:02d}-{Path(filename).stem}"

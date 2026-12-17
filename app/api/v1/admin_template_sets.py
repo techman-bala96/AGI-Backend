@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from ...api.deps import RequireAdmin, get_template_set_service
-from ...schemas.template_set import TemplateSetCreateResult, TemplateSetResponse
+from ...schemas.template_set import TemplateSetCreateResult, TemplateSetResponse, TemplateSetTagsUpdate
 from ...services.template_set_service import TemplateSetService
 
 router = APIRouter()
@@ -26,6 +26,7 @@ async def create_template_set(
     look: str = Form(...),
     orientation: str = Form(...),
     size: str = Form(...),
+    categories: str = Form(""),
     files: list[UploadFile] | None = File(default=None),
     archive: UploadFile | None = File(default=None),
     svc: TemplateSetService = Depends(get_template_set_service),
@@ -38,6 +39,7 @@ async def create_template_set(
         size=size,
         payloads=await _payloads(files, archive),
         user_id=_admin.id,
+        categories=categories,
     )
 
 
@@ -51,7 +53,7 @@ async def list_template_sets(
     status: str | None = None,
     svc: TemplateSetService = Depends(get_template_set_service),
 ):
-    return await svc.list_sets(event=event, look=look, orientation=orientation, size=size, status=status)
+    return await svc.list_sets(event=event, look=look, orientation=orientation, size=size, status=status, viewer_id=_admin.id)
 
 
 @router.get("/{set_id}", response_model=TemplateSetResponse)
@@ -60,7 +62,7 @@ async def get_template_set(
     _admin: RequireAdmin,
     svc: TemplateSetService = Depends(get_template_set_service),
 ):
-    return await svc.get(set_id, published_only=False)
+    return await svc.get(set_id, published_only=False, viewer_id=_admin.id)
 
 
 @router.get("/{set_id}/templates/{file_id}/thumbnail")
@@ -70,8 +72,18 @@ async def admin_thumbnail(
     _admin: RequireAdmin,
     svc: TemplateSetService = Depends(get_template_set_service),
 ):
-    path = await svc.thumbnail_path(set_id, file_id, published_only=False)
+    path = await svc.thumbnail_path(set_id, file_id, published_only=False, viewer_id=_admin.id)
     return FileResponse(path, media_type="image/png")
+
+
+@router.put("/{set_id}/tags", response_model=TemplateSetResponse)
+async def update_template_set_tags(
+    set_id: int,
+    body: TemplateSetTagsUpdate,
+    _admin: RequireAdmin,
+    svc: TemplateSetService = Depends(get_template_set_service),
+):
+    return await svc.set_tags(set_id, event=body.event, categories=body.categories)
 
 
 @router.post("/{set_id}/publish", response_model=TemplateSetResponse)

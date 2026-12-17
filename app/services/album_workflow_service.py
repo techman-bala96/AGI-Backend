@@ -266,6 +266,9 @@ class AlbumWorkflowService:
         row = result.scalar_one_or_none()
         if row is None or row.status != "published":
             raise HTTPException(status_code=404, detail="Published template set not found")
+        owner = getattr(album, "owner_id", None) or getattr(album, "user_id", None)
+        if (row.visibility or "global") == "private" and row.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="Published template set not found")
         await self._session.refresh(row, attribute_names=["files"])
         accepted = [item for item in (row.files or []) if item.status == "accepted" and item.blueprint]
         if not accepted:

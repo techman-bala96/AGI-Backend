@@ -127,6 +127,9 @@ class TemplateSet(Base):
     look = Column(String, index=True, nullable=False)
     orientation = Column(String, index=True, nullable=False)
     sheet_size = Column(String, index=True, nullable=False)
+    categories = Column(JSON, nullable=True)  # event sub-categories, e.g. ["muhurtham", "couple"]
+    visibility = Column(String, default="global", nullable=False, server_default="global", index=True)  # global (admin) | private (owner only)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     version = Column(Integer, default=1, nullable=False)
     status = Column(String, default="draft", index=True)  # draft | published | archived
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)

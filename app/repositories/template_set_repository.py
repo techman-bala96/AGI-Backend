@@ -47,8 +47,21 @@ class SqlAlchemyTemplateSetRepository:
         orientation: str | None = None,
         size: str | None = None,
         status: str | None = None,
+        viewer_id: int | None = None,
+        enforce_visibility: bool = True,
     ) -> list[TemplateSet]:
         query = select(TemplateSet).options(selectinload(TemplateSet.files)).order_by(TemplateSet.id.desc())
+        if enforce_visibility:
+            # Private sets are seen by their owner only; global (admin) sets by everyone.
+            from sqlalchemy import or_
+
+            query = query.where(
+                or_(
+                    TemplateSet.visibility.is_(None),
+                    TemplateSet.visibility != "private",
+                    TemplateSet.owner_user_id == viewer_id,
+                )
+            )
         if event:
             query = query.where(TemplateSet.event_slug == event)
         if look:

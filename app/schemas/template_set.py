@@ -29,11 +29,19 @@ class TemplateSetResponse(BaseModel):
     look: str
     orientation: str
     size: str
+    categories: list[str] = Field(default_factory=list)
+    visibility: str = "global"
+    owner_user_id: int | None = None
     created_by: int | None = None
     created_at: datetime | None = None
     published_at: datetime | None = None
     files: list[TemplateFileReport] = Field(default_factory=list)
     source: str = "admin"
+
+
+class TemplateSetTagsUpdate(BaseModel):
+    event: str
+    categories: list[str] = Field(default_factory=list)
 
 
 class TemplateSetCreateResult(TemplateSetResponse):
@@ -70,6 +78,9 @@ def set_response(row, *, file_urls: dict[int, str] | None = None) -> TemplateSet
         look=row.look,
         orientation=row.orientation,
         size=row.sheet_size,
+        categories=list(getattr(row, "categories", None) or []),
+        visibility=getattr(row, "visibility", None) or "global",
+        owner_user_id=getattr(row, "owner_user_id", None),
         created_by=row.created_by,
         created_at=row.created_at,
         published_at=row.published_at,
