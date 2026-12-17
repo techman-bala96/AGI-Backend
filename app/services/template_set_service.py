@@ -476,8 +476,18 @@ class TemplateSetService:
         return row
 
     async def _store_files(self, row: TemplateSet, files: list[tuple[str, bytes]], category: dict, start: int) -> None:
-        for offset, (filename, payload) in enumerate(files):
-            report = self._inspect(filename, payload, row.id, start + offset, category | {"template_id": f"set-{row.id}-{offset}"})
+        # Slot detection is CPU and disk work: run it off the event loop (the app
+        # stays responsive) and inspect up to three PSDs of a set at the same time.
+        gate = asyncio.Semaphore(3)
+
+        async def inspect(offset: int, filename: str, payload: bytes) -> dict:
+            async with gate:
+                return await asyncio.to_thread(
+                    self._inspect, filename, payload, row.id, start + offset, category | {"template_id": f"set-{row.id}-{offset}"}
+                )
+
+        reports = await asyncio.gather(*(inspect(i, name, data) for i, (name, data) in enumerate(files)))
+        for report in reports:
             await self._sets.add_file(
                 TemplateSetFile(
                     set_id=row.id,
@@ -538,7 +548,18 @@ class TemplateSetService:
 
                 blueprint, _changed = normalize_blueprint(psd_path, blueprint, Path(filename).name)
         preview = folder / "preview.png"
-        thumbnail = str(preview) if render_spread_preview(psd_path, blueprint, preview) else None
+        # The preview and the visible slot shapes (used by the verify page) are
+        # independent reads of the same PSD: work them out side by side, so the
+        # verify page opens instantly instead of computing shapes on first view.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            shown = pool.submit(render_spread_preview, psd_path, blueprint, preview)
+            if blueprint and not problems:
+                from .slot_visibility import cached_visible_paths
+
+                pool.submit(cached_visible_paths, psd_path, blueprint)
+            thumbnail = str(preview) if shown.result() else None
         canvas = blueprint.get("canvas") or {}
         return {
             "filename": Path(filename).name,

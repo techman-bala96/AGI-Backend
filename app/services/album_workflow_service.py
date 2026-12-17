@@ -45,14 +45,9 @@ from ..worker import celery_app
 
 
 def _broker_up() -> bool:
-    import socket
+    from ..core.broker import broker_up
 
-    try:
-        sock = socket.create_connection(("127.0.0.1", 6379), 0.3)
-        sock.close()
-        return True
-    except OSError:
-        return False
+    return broker_up()
 
 
 def _progress_message(status: str) -> str:
@@ -989,7 +984,19 @@ class AlbumWorkflowService:
         if switched:
             needs, slot_by_key = await self._needs_for_album(album_id, by_role, idents)
         needs, compound_members = fuse_compound_groups(needs)
+        from .fill_assign import offer_spare_frames
+
+        photos = offer_spare_frames(needs, photos, {str(i.id) for i in images if i.cull_status == "rejected"})
         placements = assign(needs, photos)
+        spare_ids = {p.id for p in photos if p.spare}
+        spare_used = {p.photo_id for p in placements if p.photo_id in spare_ids}
+        for img in images:
+            if str(img.id) in spare_used:
+                # Placed as a second frame: it is in the album now, so it is not set aside.
+                img.cull_status = "active"
+                meta = dict(img.technical_metadata or {})
+                meta["spare_frame"] = True
+                img.technical_metadata = meta
         note = ""
         for place in placements:
             slot = slot_by_key.get(place.slot_id)

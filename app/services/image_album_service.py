@@ -12,10 +12,10 @@ from ..worker import celery_app
 
 
 def _queue(task: str, args: list) -> None:
-    try:
-        celery_app.send_task(task, args=args, queue="ai-analysis")
-    except Exception:
-        return
+    # Never wait on a missing broker: the photo is already analysed in _score_image.
+    from ..core.broker import send_task_if_up
+
+    send_task_if_up(task, args, queue="ai-analysis")
 
 
 class ImageAlbumService:
@@ -46,7 +46,10 @@ class ImageAlbumService:
             exif=payload.exif,
             status="UPLOADED",
         )
-        self._score_image(db_image)
+        import asyncio
+
+        # Analysis is CPU work: keep it off the event loop so other requests stay fast.
+        await asyncio.to_thread(self._score_image, db_image)
         await self._images.add(db_image)
         await self._images.flush()
         await self._regroup(album_id)
@@ -156,7 +159,9 @@ class ImageAlbumService:
                 filename=file.filename,
                 status="UPLOADED",
             )
-            self._score_image(db_image)
+            import asyncio
+
+            await asyncio.to_thread(self._score_image, db_image)
             await self._images.add(db_image)
             await self._images.flush()
             uploaded.append(db_image)

@@ -36,6 +36,37 @@ class PhotoIn:
     # Layer-info fill: series from the photo (e.g. thaali, couple) and words from its name.
     series: str = ""
     words: set[str] = field(default_factory=set)
+    # A near-duplicate upload offered only because there are fewer distinct photos
+    # than holes. It costs more than any distinct photo and is flagged when used.
+    spare: bool = False
+
+
+# Extra cost of a spare (near-duplicate) frame: a distinct photo always wins when one fits.
+SPARE_PENALTY = 25.0
+SPARE_NOTE = (
+    "Second frame of a similar photo: there are fewer distinct photos than holes, "
+    "so another uploaded copy fills this hole. Swap it in the editor if you prefer."
+)
+
+
+def offer_spare_frames(slots: list["SlotIn"], photos: list[PhotoIn], rejected: set[str]) -> list[PhotoIn]:
+    """When distinct photos run out, offer the set-aside near-duplicate uploads as spares.
+
+    The golden shoot repeats 19 pictures across its 38 holes. Setting every
+    near-duplicate aside left half the album empty. Rejected (unreadable,
+    blurred, unsupported) files are never offered, and each upload is still
+    used at most once.
+    """
+    from dataclasses import replace
+
+    distinct = [p for p in photos if not p.culled and not p.corrupt]
+    required = [s for s in slots if not s.optional]
+    if len(distinct) >= len(required):
+        return photos
+    return [
+        replace(p, culled=False, spare=True) if (p.culled and not p.corrupt and p.id not in rejected) else p
+        for p in photos
+    ]
 
 
 @dataclass
@@ -572,7 +603,7 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             if scored is None:
                 row_cost.append(400.0)
             else:
-                row_cost.append(-scored[0])
+                row_cost.append(-scored[0] + (SPARE_PENALTY if photo.spare else 0.0))
         # Leaving a required hole empty is worse than a weak positive score.
         # Leaving an optional hole empty beats a weak fill.
         # A layer-info slot takes any usable photo before it stays empty (no empty slots).
@@ -628,6 +659,9 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             bits.append(f"Look mismatch: hole wants {slot.look}, photo is {photo.look}.")
         if (i, photo_i) in least_bad:
             bits.append("Least-bad fill: " + (least_bad[(i, photo_i)] or "the photo does not pass the fill checks") + ".")
+            kind = "partial"
+        if photo.spare:
+            bits.append(SPARE_NOTE)
             kind = "partial"
         if slot.unchecked_roles:
             bits.append("Not checked: " + ", ".join(slot.unchecked_roles) + " (nobody registered for this role); face count only.")

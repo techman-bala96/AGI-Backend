@@ -385,5 +385,8 @@ async def match_album_slots(
 
 @router.post("/{album_id}/batch")
 async def trigger_batch_processing(album_id: int):
-    celery_app.send_task("batch_process_album", args=[album_id])
-    return {"message": "Batch processing started"}
+    from ...core.broker import send_task_if_up
+
+    if send_task_if_up("batch_process_album", [album_id]):
+        return {"message": "Batch processing started"}
+    return {"message": "Photos are analysed as they upload; no background batch is needed."}
