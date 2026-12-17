@@ -332,6 +332,8 @@ class AlbumWorkflowService:
         album.album_size = row.sheet_size
         album.status = "CONFIGURING_TEMPLATE_SELECTED"
         template_sheets = await self._templates.list_sheets_ordered(template.id)
+        # Every sheet of the chosen set becomes an album sheet (an album started with one sheet still gets all of them).
+        album.sheet_count = max(int(album.sheet_count or 0), len(template_sheets))
         for i in range(album.sheet_count):
             ts = template_sheets[i % len(template_sheets)]
             sheet = Sheet(album_id=album.id, order=i, layout_json=ts.layout_json)

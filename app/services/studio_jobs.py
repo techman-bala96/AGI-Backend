@@ -126,6 +126,7 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
             page_w, page_h = _print_px(album)
             preview_dir = Path(__file__).resolve().parent.parent / "static" / "drive"
             pages = []
+            qa_notes: list[str] = []
             for sheet in sheets:
                 page = PILImage.new("RGB", (page_w, page_h), (243, 238, 230))
                 preview_name = str((sheet.layout_json or {}).get("preview_url") or "").rsplit("/", 1)[-1]
@@ -185,7 +186,9 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
                                 fold_u=page_fold(float(slot.x_pct or 0), float(slot.width_pct or 0)),
                             )
                             if problems:
-                                raise RuntimeError(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))
+                                # Placement quality is advisory: the fill already flags partial matches for review,
+                                # and a proof must still render so the user can check and fix the slot.
+                                qa_notes.append(f"{slot.slot_id_in_layout or slot.id}: " + "; ".join(problems))
                             continue
                     draw.rectangle([x, y, x + w, y + h], outline=(80, 70, 60))
                 pages.append(page)
@@ -198,6 +201,7 @@ async def render_album_pdf(album_id: int, job_id: int) -> None:
             storage_service.put_bytes(buf.getvalue(), key, "application/pdf")
             job.status = "COMPLETED"
             job.output_pdf_url = storage_service.playback_url(key)
+            job.error_message = ("Quality notes: " + " | ".join(qa_notes))[:2000] if qa_notes else None
             job.finished_at = datetime.now(timezone.utc)
             album.status = "READY"
         except Exception as exc:

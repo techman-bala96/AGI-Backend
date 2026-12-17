@@ -11,11 +11,16 @@ import os
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ...db.session import get_db
 from ...services.storage import storage_service
+from ..album_access import owned_album
+from ..deps import CurrentUser
 
 router = APIRouter()
 
@@ -55,7 +60,8 @@ def _read_meta(upload_id: str) -> dict:
 
 
 @router.post("/albums/{album_id}/uploads/multipart")
-async def init_multipart(album_id: int, body: MultipartInit) -> dict:
+async def init_multipart(album_id: int, body: MultipartInit, user: CurrentUser, db: AsyncSession = Depends(get_db)) -> dict:
+    await owned_album(db, album_id, user)
     if body.kind not in ("photo", "footage", "song"):
         raise HTTPException(status_code=400, detail="kind must be photo, footage, or song")
     part_count = max(1, -(-body.size_bytes // PART_SIZE)) if body.size_bytes else 1
@@ -72,6 +78,7 @@ async def init_multipart(album_id: int, body: MultipartInit) -> dict:
         "content_type": body.content_type,
         "part_count": part_count,
         "status": "OPEN",
+        "user_id": user.id,
     }
     (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     base = _public_base()
@@ -92,8 +99,10 @@ async def init_multipart(album_id: int, body: MultipartInit) -> dict:
 
 
 @router.put("/uploads/parts/{upload_id}/{part_number}")
-async def put_part(upload_id: str, part_number: int, request: Request) -> Response:
+async def put_part(upload_id: str, part_number: int, request: Request, user: CurrentUser) -> Response:
     meta = _read_meta(upload_id)
+    if meta.get("user_id") not in (None, user.id) and str(getattr(user, "role", "")).upper() not in {"ADMIN", "OWNER"}:
+        raise HTTPException(status_code=404, detail="Upload not found")
     if meta.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Upload not found")
     if part_number < 1 or part_number > int(meta["part_count"]):
@@ -108,7 +117,8 @@ async def put_part(upload_id: str, part_number: int, request: Request) -> Respon
 
 
 @router.post("/albums/{album_id}/uploads/multipart/{upload_id}/complete")
-async def complete_multipart(album_id: int, upload_id: str, body: MultipartComplete) -> dict:
+async def complete_multipart(album_id: int, upload_id: str, body: MultipartComplete, user: CurrentUser, db: AsyncSession = Depends(get_db)) -> dict:
+    await owned_album(db, album_id, user)
     meta = _read_meta(upload_id)
     if int(meta.get("album_id") or 0) != album_id:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -128,8 +138,9 @@ async def complete_multipart(album_id: int, upload_id: str, body: MultipartCompl
 
 
 @router.post("/albums/{album_id}/faces/detect")
-async def detect_upload(album_id: int, file: UploadFile = File(...)) -> dict:
+async def detect_upload(album_id: int, user: CurrentUser, file: UploadFile = File(...), db: AsyncSession = Depends(get_db)) -> dict:
     """Find faces in one registration photo. Boxes are fractions of the photo size."""
+    await owned_album(db, album_id, user)
     import cv2
     import numpy as np
 

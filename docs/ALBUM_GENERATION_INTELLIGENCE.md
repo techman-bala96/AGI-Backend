@@ -191,8 +191,11 @@ git clone <AGI-Frontend repo url>
 cd AGI-Frontend
 git checkout feature/slot-layer-info
 npm ci
-echo NEXT_PUBLIC_API_URL=http://127.0.0.1:8731/api/v1 > .env.local
-npm run dev -- -p 3731 -H 127.0.0.1
+# The browser calls the API on the same origin (/api/v1); Next.js forwards it to the backend.
+# An absolute API URL is blocked by the Content-Security-Policy (connect-src 'self').
+Set-Content .env.local "NEXT_PUBLIC_API_URL=/api/v1`nBACKEND_INTERNAL_URL=http://127.0.0.1:8731"
+npm run build
+npm run start -- -p 3731 -H 127.0.0.1   # production; use npm run dev only while developing
 ```
 Open http://127.0.0.1:3731, sign in with the admin account, then: New template set → event & categories → upload the plain PSDs → verify slot info → Mark ready. Then New album and follow the eight steps.
 
