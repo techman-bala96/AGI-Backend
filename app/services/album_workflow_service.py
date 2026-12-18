@@ -45,14 +45,9 @@ from ..worker import celery_app
 
 
 def _broker_up() -> bool:
-    import socket
+    from ..core.broker import broker_up
 
-    try:
-        sock = socket.create_connection(("127.0.0.1", 6379), 0.3)
-        sock.close()
-        return True
-    except OSError:
-        return False
+    return broker_up()
 
 
 def _progress_message(status: str) -> str:
@@ -266,6 +261,9 @@ class AlbumWorkflowService:
         row = result.scalar_one_or_none()
         if row is None or row.status != "published":
             raise HTTPException(status_code=404, detail="Published template set not found")
+        owner = getattr(album, "owner_id", None) or getattr(album, "user_id", None)
+        if (row.visibility or "global") == "private" and row.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="Published template set not found")
         await self._session.refresh(row, attribute_names=["files"])
         accepted = [item for item in (row.files or []) if item.status == "accepted" and item.blueprint]
         if not accepted:
@@ -275,7 +273,27 @@ class AlbumWorkflowService:
         await self._replace_album_sheets(album.id)
         sheets_payload = []
         for index, item in enumerate(sorted(accepted, key=lambda file: file.sort_order or 0)):
-            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(item.blueprint or {})})
+            bp = item.blueprint or {}
+            if bp and item.psd_path:
+                from .slot_split import normalize_blueprint
+
+                bp, _ = await asyncio.to_thread(normalize_blueprint, item.psd_path, bp, item.filename)
+                if bp is not item.blueprint:
+                    item.blueprint = bp
+                    item.slot_count = len(bp.get("slots") or [])
+            from .slot_shape import slot_masks
+
+            shapes = None
+            if any(slot.get("design_path") for slot in bp.get("slots") or []):
+                shapes = {}
+            elif item.psd_path:
+                from .slot_visibility import cached_visible_paths
+
+                try:
+                    shapes = await asyncio.to_thread(cached_visible_paths, item.psd_path, bp)
+                except Exception:  # noqa: BLE001 - a shape we cannot read falls back to the box
+                    shapes = None
+            sheets_payload.append({"sheet_index": index, "frames": frames_from_blueprint(bp, slot_masks(bp, shapes))})
         template = Template(
             event_type_id=album.event_type_id,
             orientation=album.orientation,
@@ -309,6 +327,8 @@ class AlbumWorkflowService:
         album.album_size = row.sheet_size
         album.status = "CONFIGURING_TEMPLATE_SELECTED"
         template_sheets = await self._templates.list_sheets_ordered(template.id)
+        # Every sheet of the chosen set becomes an album sheet (an album started with one sheet still gets all of them).
+        album.sheet_count = max(int(album.sheet_count or 0), len(template_sheets))
         for i in range(album.sheet_count):
             ts = template_sheets[i % len(template_sheets)]
             sheet = Sheet(album_id=album.id, order=i, layout_json=ts.layout_json)
@@ -643,8 +663,12 @@ class AlbumWorkflowService:
                         compound_group=str(ins.get("compound_group") or ""),
                         compound_fill=str(ins.get("compound_fill") or ""),
                         compound_op=str(ins.get("compound_op") or "add"),
+                        sheet=str(slot.sheet_id or ""),
                     )
                 )
+                from .layer_info_fill import apply_layer_info, effective_info
+
+                needs[-1] = apply_layer_info(needs[-1], effective_info(ins), by_role)
                 slot_by_key[str(slot.id)] = slot
                 order += 1
         return needs, slot_by_key
@@ -658,7 +682,11 @@ class AlbumWorkflowService:
         if not album or not album.template_id:
             return None
         template = await self._session.get(Template, album.template_id)
-        current_id = ((template.template_json or {}) if template else {}).get("atu_template_id")
+        tj = (template.template_json or {}) if template else {}
+        # A template set the user picked is their layout: fill it, never swap it for a Drive sheet.
+        if getattr(album, "template_set_id", None) or tj.get("source") == "admin_template_set" or tj.get("template_set_id"):
+            return None
+        current_id = tj.get("atu_template_id")
         usable = [p for p in photos if not p.culled and not p.corrupt]
 
         def cover(template_id: str) -> tuple[int, int, float]:
@@ -776,6 +804,52 @@ class AlbumWorkflowService:
                 detail="Auto-fill could not place every photo. The spreads stay editable.",
             )
 
+    async def _tag_faces(self, images: list, idents: list) -> None:
+        """Name the registered people in every photo by comparing face vectors (pixels only).
+
+        Each registered person's vector comes from their face photo(s); each
+        uploaded photo keeps the vectors of its faces from the upload analysis
+        (older uploads are analysed here once). Matches land in
+        technical_metadata.face_identity_ids, which the fill reads as who is in
+        the photo.
+        """
+        import asyncio
+
+        from . import face_identity
+
+        if not await asyncio.to_thread(face_identity.available):
+            return
+        from .fill_assign import MAIN_ROLES
+
+        people: dict[str, object] = {}
+        priors: dict[str, float] = {}
+        for ident in idents:
+            if (ident.role_key or "").lower().startswith("place:"):
+                continue
+            keys = [k for k in (ident.sample_image_ids or []) if isinstance(k, str)]
+            vec = await asyncio.to_thread(_identity_vector_for_keys, tuple(keys)) if keys else None
+            if vec is not None:
+                people[str(ident.id)] = vec
+                if (ident.role_key or "").lower() in MAIN_ROLES:
+                    priors[str(ident.id)] = face_identity.MAIN_PRIOR
+        for img in images:
+            meta = dict(img.technical_metadata or {})
+            faces = face_identity.stored_faces(meta)
+            if faces is None and img.storage_path and storage_service.exists(img.storage_path):
+                try:
+                    data = storage_service.get_bytes(img.storage_path)
+                    record = await asyncio.to_thread(face_identity.photo_faces_bytes, data)
+                except Exception:
+                    record = None
+                if record:
+                    meta.update(record)
+                    faces = face_identity.stored_faces(meta)
+            match = face_identity.match_faces(faces or [], people, priors=priors)
+            meta["face_identity_ids"] = [int(i) for i in match["ids"]]
+            meta["face_match_scores"] = match["scores"]
+            meta["unknown_faces"] = match["unknown"]
+            img.technical_metadata = meta
+
     async def _fill_slots_in_order(self, album_id: int) -> str:
         """Assign each usable photo to at most one hole. Exact people match, else a flagged partial."""
         from sqlalchemy import select
@@ -832,27 +906,14 @@ class AlbumWorkflowService:
             if ident.role_key:
                 by_role.setdefault(ident.role_key, []).append(ident)
 
+        await self._tag_faces(images, idents)
+
         def people_in(img: Image) -> set[str]:
             meta = img.technical_metadata or {}
             tagged = {str(i) for i in (meta.get("identity_ids") or [])}
-            if tagged:
-                return tagged
-            import re
-
-            stem = (img.filename or "").rsplit(".", 1)[0].lower().replace("-", "_").replace(" ", "_")
-            keys = sorted({(ident.role_key or "").lower() for ident in idents if ident.role_key}, key=len, reverse=True)
-            claimed: list[str] = []
-            found = set()
-            for key in keys:
-                if not re.search(rf"(^|_){re.escape(key)}($|_)", stem):
-                    continue
-                if any(key != longer and key in longer for longer in claimed):
-                    continue
-                claimed.append(key)
-                for ident in idents:
-                    if (ident.role_key or "").lower() == key:
-                        found.add(str(ident.id))
-            return found
+            tagged |= {str(i) for i in (meta.get("face_identity_ids") or [])}
+            # Only people the app tagged (face match or the user); never the file name.
+            return tagged
 
         sheets = await self._sheets_slots.list_sheets_for_album_ordered(album_id)
         slot_rows = []
@@ -915,9 +976,32 @@ class AlbumWorkflowService:
                     compound_group=str(ins.get("compound_group") or ""),
                     compound_fill=str(ins.get("compound_fill") or ""),
                     compound_op=str(ins.get("compound_op") or "add"),
+                    sheet=str(slot.sheet_id or ""),
                 )
             )
+            from .layer_info_fill import apply_layer_info, effective_info
+
+            needs[-1] = apply_layer_info(needs[-1], effective_info(ins), by_role)
             slot_by_key[str(slot.id)] = slot
+
+        from .layer_info_fill import photo_kind_for, photo_series, words_of
+
+        role_by_id = {str(ident.id): (ident.role_key or "").lower() for ident in idents}
+        place_by_id = {
+            str(ident.id): f"{(ident.role_key or '')[6:]} {decrypt_pii(ident.label) or ''}".strip()
+            for ident in idents
+            if (ident.role_key or "").lower().startswith("place:")
+        }
+
+        def labels_of(meta: dict) -> list[str]:
+            out: list[str] = []
+            for key in ("scene_labels", "labels", "objects", "tags", "scene"):
+                value = meta.get(key)
+                for item in value if isinstance(value, list) else [value] if value else []:
+                    label = item.get("label") if isinstance(item, dict) else item
+                    if isinstance(label, str) and label:
+                        out.append(label)
+            return out
 
         photos = []
         for img in images:
@@ -925,10 +1009,16 @@ class AlbumWorkflowService:
                 continue
             meta = img.technical_metadata or {}
             boxes = [tuple(b) for b in (meta.get("face_boxes") or []) if isinstance(b, (list, tuple)) and len(b) == 4]
+            present = people_in(img)
+            places = [place_by_id[i] for i in present if i in place_by_id]
+            labels = labels_of(meta)
+            series = photo_series({role_by_id.get(i, "") for i in present if i not in place_by_id}, places, labels, len(boxes))
             photos.append(
                 PhotoIn(
                     id=str(img.id),
-                    people=people_in(img),
+                    people={i for i in present if i not in place_by_id},
+                    # Faces the recognizer saw but could not name still count as heads.
+                    unregistered_faces=int(meta.get("unknown_faces") or 0),
                     face_boxes=boxes,
                     width=int(img.width or meta.get("width") or 1),
                     height=int(img.height or meta.get("height") or 1),
@@ -936,9 +1026,12 @@ class AlbumWorkflowService:
                     culled=img.cull_status in ("culled", "rejected"),
                     low_res=bool(meta.get("low_res")),
                     eyes_closed=bool(meta.get("eyes_closed")),
-                    shot_type="group" if len(boxes) >= 3 else "couple" if len(boxes) == 2 else "portrait" if boxes else "detail",
-                    chapter=chapter_of(img.filename),
+                    shot_type=photo_kind_for(series, len(boxes)),
+                    chapter="",
                     taken_at=str(meta.get("taken_at") or ""),
+                    series=series,
+                    words=words_of(" ".join(places + labels)),
+                    group=str(meta.get("duplicate_of") or img.id),
                 )
             )
         names = {
@@ -949,7 +1042,19 @@ class AlbumWorkflowService:
         if switched:
             needs, slot_by_key = await self._needs_for_album(album_id, by_role, idents)
         needs, compound_members = fuse_compound_groups(needs)
+        from .fill_assign import offer_spare_frames
+
+        photos = offer_spare_frames(needs, photos, {str(i.id) for i in images if i.cull_status == "rejected"})
         placements = assign(needs, photos)
+        spare_ids = {p.id for p in photos if p.spare}
+        spare_used = {p.photo_id for p in placements if p.photo_id in spare_ids}
+        for img in images:
+            if str(img.id) in spare_used:
+                # Placed as a second frame: it is in the album now, so it is not set aside.
+                img.cull_status = "active"
+                meta = dict(img.technical_metadata or {})
+                meta["spare_frame"] = True
+                img.technical_metadata = meta
         note = ""
         for place in placements:
             slot = slot_by_key.get(place.slot_id)
@@ -958,6 +1063,16 @@ class AlbumWorkflowService:
             ins = dict(slot.instructions or {})
             ins["fill"] = {"match": place.match, "missing": place.missing, "warning": place.warning}
             need = next((n for n in needs if n.id == place.slot_id), None)
+            if need and need.edit:
+                from .layer_info_fill import EDIT_PARAMS, edit_ops
+
+                # Edit from the slot layer info, applied by render_engine.apply_ops at render.
+                ins["fill"]["placing"] = need.placing
+                ins["fill"]["series"] = need.series
+                ins["edit"] = {"preset": need.edit, "ops": edit_ops(need.edit)}
+                # The page renderers read slot.edit_params; keep a user's own edit.
+                if not slot.edit_params and need.edit in EDIT_PARAMS:
+                    slot.edit_params = dict(EDIT_PARAMS[need.edit])
             if need and need.compound_group:
                 ins["mask"] = need.mask
                 slot.x_pct, slot.y_pct = need.x_pct, need.y_pct
@@ -975,25 +1090,19 @@ class AlbumWorkflowService:
                 meta = img.technical_metadata or {}
                 boxes = [tuple(b) for b in (meta.get("face_boxes") or [])]
                 need = next(n for n in needs if n.id == place.slot_id)
-                points = (need.mask or {}).get("points") if isinstance(need.mask, dict) else None
-                parts = (need.mask or {}).get("parts") if isinstance(need.mask, dict) else None
-                if (points or parts) and boxes:
-                    from .fill_assign import mask_safe_crop
+                from .fill_assign import fill_crop
 
-                    crop = mask_safe_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
-                else:
-                    box = protected_box(int(img.width or 1), int(img.height or 1), boxes) if boxes else None
-                    crop = crop_containing(int(img.width or 1), int(img.height or 1), box, need.aspect) if box else None
-                if crop:
-                    x, y, w, h = crop
-                    slot.crop_data = {
-                        "x": round(x / img.width * 100, 3),
-                        "y": round(y / img.height * 100, 3),
-                        "width": round(w / img.width * 100, 3),
-                        "height": round(h / img.height * 100, 3),
-                    }
+                crop = fill_crop(int(img.width or 1), int(img.height or 1), boxes, need.aspect, need.mask)
+                x, y, w, h = crop
+                slot.crop_data = {
+                    "x": round(x / img.width * 100, 3),
+                    "y": round(y / img.height * 100, 3),
+                    "width": round(w / img.width * 100, 3),
+                    "height": round(h / img.height * 100, 3),
+                }
             else:
                 slot.image_id = None
+                slot.crop_data = None
                 slot.status = "HIDDEN" if place.match == "hidden" else "EMPTY"
             if place.warning and "smaller template" in place.warning:
                 note = place.warning
@@ -1094,3 +1203,22 @@ class AlbumWorkflowService:
     async def match_slots(self, album_id: int) -> str:
         match_repo = SqlAlchemySlotMatchingRepository(self._session)
         return await slot_matching_service.match_slots(album_id, match_repo)
+
+
+_IDENTITY_CACHE: dict[tuple, object] = {}
+
+
+def _identity_vector_for_keys(keys: tuple):
+    """ArcFace vector of a registered person from their stored face photo(s), cached per process."""
+    from . import face_identity
+
+    cache_key = (face_identity.MODEL_VERSION, keys)
+    if cache_key not in _IDENTITY_CACHE:
+        samples = []
+        for key in keys:
+            try:
+                samples.append(storage_service.get_bytes(key))
+            except Exception:
+                continue
+        _IDENTITY_CACHE[cache_key] = face_identity.identity_vector_from_bytes(samples) if samples else None
+    return _IDENTITY_CACHE[cache_key]

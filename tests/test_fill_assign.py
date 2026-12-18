@@ -414,3 +414,49 @@ def _jpeg(im: Image.Image) -> bytes:
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
+
+
+def test_least_bad_crop_keeps_heads_in_a_wide_strip():
+    from app.services.fill_assign import least_bad_crop
+
+    faces = [(500.0, 200.0, 120.0, 150.0), (700.0, 210.0, 110.0, 140.0)]
+    x, y, w, h = least_bad_crop(1280, 720, faces, 5.4)
+    assert abs(w / h - 5.4) < 0.01 and w <= 1280 and h <= 720
+    # the top of the highest head (with a little headroom) is inside the strip
+    assert y <= 200 - 0.3 * 150 and y + h >= 200 + 0.5 * 150
+
+
+def test_least_bad_crop_without_faces_is_centred_cover():
+    from app.services.fill_assign import least_bad_crop
+
+    x, y, w, h = least_bad_crop(1000, 1000, [], 2.0)
+    assert (round(x), round(y), round(w), round(h)) == (0, 250, 1000, 500)
+
+
+def test_one_sheet_never_shows_the_same_picture_twice():
+    from app.services.fill_assign import PhotoIn, SlotIn, assign
+
+    slots = [SlotIn(id=f"s{i}", aspect=1.5, sheet="A" if i < 2 else "B", allow_uncovered=True) for i in range(4)]
+    photos = [
+        PhotoIn(id="p1", width=1500, height=1000, group="g1"),
+        PhotoIn(id="p1b", width=1500, height=1000, group="g1", spare=True),
+        PhotoIn(id="p2", width=1500, height=1000, group="g2"),
+        PhotoIn(id="p2b", width=1500, height=1000, group="g2", spare=True),
+    ]
+    placed = {p.slot_id: p.photo_id for p in assign(slots, photos)}
+    group = {p.id: p.group for p in photos}
+    for sheet in ("A", "B"):
+        ids = [placed[s.id] for s in slots if s.sheet == sheet and placed.get(s.id)]
+        assert len({group[i] for i in ids}) == len(ids)
+
+
+def test_crop_slides_a_head_out_from_under_a_photo_above():
+    from app.services.fill_assign import crop_zoom, fill_crop
+
+    # Tall slot whose top-left corner is covered by another photo; the portrait's hair
+    # touches the photo's own top edge. The crop should stay loose, not zoom on the face.
+    mask = {"points": [[0.4, 0.0], [0.4, 0.3], [0.0, 0.3], [0.0, 1.0], [0.96, 1.0], [0.96, 0.0]]}
+    faces = [(338.0, 89.0, 111.0, 139.0)]
+    aspect = 0.647
+    crop = fill_crop(864, 1152, faces, aspect, mask)
+    assert crop_zoom(864, 1152, crop, aspect) > 0.9

@@ -1,7 +1,7 @@
 """FastAPI dependencies: RBAC + repository/service wiring (DIP)."""
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,19 +40,14 @@ def get_user_repository(db: AsyncSession = Depends(get_db)) -> SqlAlchemyUserRep
 
 
 async def get_current_user_optional(
-    users: SqlAlchemyUserRepository = Depends(get_user_repository),
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(http_bearer),
 ) -> User | None:
-    if not creds or not creds.credentials:
-        return None
-    payload = decode_access_token(creds.credentials)
-    if not payload or "sub" not in payload:
-        return None
-    try:
-        user_id = int(payload["sub"])
-    except (ValueError, TypeError):
-        return None
-    return await users.get_active_by_id(user_id)
+    """Bearer token or session cookie; session, allowlist and device checks live in services.sessions."""
+    from ..services.sessions import resolve
+
+    user, _sess, _reason = await resolve(request)
+    return user
 
 
 async def get_current_user(
@@ -76,6 +71,15 @@ def require_roles(*allowed_roles: str):
 
 RequireOwner = Annotated[User, Depends(require_roles("OWNER"))]
 RequireAdmin = Annotated[User, Depends(require_roles("ADMIN"))]
+async def _require_activity_admin(user: User = Depends(get_current_user)) -> User:
+    from ..core.hosting import is_activity_admin
+
+    if not is_activity_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access restricted")
+    return user
+
+
+RequireActivityAdmin = Annotated[User, Depends(_require_activity_admin)]
 RequireOwnerOrDesigner = Annotated[User, Depends(require_roles("OWNER", "DESIGNER"))]
 CurrentUserOptional = Annotated[User | None, Depends(get_current_user_optional)]
 CurrentUser = Annotated[User, Depends(get_current_user)]

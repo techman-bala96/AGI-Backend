@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -280,6 +280,15 @@ class ImageResponse(BaseModel):
     height: Optional[int] = None
     cull_status: Optional[str] = None
     technical_metadata: Optional[dict] = None
+
+    @field_validator("technical_metadata")
+    @classmethod
+    def _drop_face_vectors(cls, value: Optional[dict]) -> Optional[dict]:
+        # Face vectors are only for matching on the server; keep photo lists light.
+        if isinstance(value, dict) and "face_vectors" in value:
+            value = {k: v for k, v in value.items() if k != "face_vectors"}
+        return value
+
     class Config:
         from_attributes = True
 

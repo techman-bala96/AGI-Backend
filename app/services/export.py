@@ -175,6 +175,23 @@ class ExportService:
         canvas.composite(img, left=slot_x + off_x, top=slot_y + off_y)
 
     @staticmethod
+    def _burn_watermark(canvas, text: str | None):
+        """Tile a faint 'email · date' mark across an exported sheet (test host only)."""
+        if not text or not getattr(settings, "WATERMARK_EXPORTS", False):
+            return
+        from wand.drawing import Drawing
+
+        with Drawing() as draw:
+            draw.font_size = max(18, int(canvas.width / 60))
+            draw.fill_color = Color("rgba(128,128,128,0.18)")
+            step_x = max(400, int(canvas.width / 4))
+            step_y = max(300, int(canvas.height / 6))
+            for y in range(step_y // 2, canvas.height, step_y):
+                for x in range(0, canvas.width, step_x):
+                    draw.text(x + (y // step_y % 2) * step_x // 2, y, text)
+            draw(canvas)
+
+    @staticmethod
     async def render_album_pdf(album_id: int, repo: ExportRepository):
         _require_wand()
         album = await repo.get_album(album_id)
@@ -253,6 +270,13 @@ class ExportService:
                 page_w_in, page_h_in = _parse_album_size_inches(getattr(album, "album_size", None), orientation)
                 target_w = int(page_w_in * ExportService.DPI)
                 target_h = int(page_h_in * ExportService.DPI)
+                mark = None
+                if getattr(settings, "WATERMARK_EXPORTS", False) and getattr(album, "owner_id", None):
+                    from sqlalchemy import select as _select
+                    from ..models.models import User as _User
+
+                    owner_email = (await db.execute(_select(_User.email).where(_User.id == album.owner_id))).scalar_one_or_none()
+                    mark = f"{owner_email or 'test user'} · {datetime.utcnow():%Y-%m-%d} · confidential test build"
                 tiff_urls = []
                 for idx, sheet in enumerate(sheets):
                     bg = ExportService._sheet_background(album, sheet)
@@ -271,15 +295,11 @@ class ExportService:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
                                 continue
+                        ExportService._burn_watermark(canvas, mark)
                         tiff_blob = canvas.make_blob(format="tiff")
                     tiff_blob = apply_icc_to_tiff_blob(tiff_blob, getattr(settings, "OUTPUT_ICC_PROFILE_PATH", None))
                     tiff_key = storage_service.key_render(album_id, job_id, f"sheet_{idx + 1}.tiff")
-                    storage_service.s3.put_object(
-                        Bucket=storage_service.bucket_name,
-                        Key=tiff_key,
-                        Body=tiff_blob,
-                        ContentType="image/tiff",
-                    )
+                    storage_service.put_bytes(tiff_blob, tiff_key, "image/tiff")
                     tiff_urls.append(storage_service.get_presigned_url(tiff_key, expires_in=86400 * 7))
 
                 pdf_pages = []
@@ -298,6 +318,7 @@ class ExportService:
                                     ExportService._composite_slot(canvas, img, slot, target_w, target_h)
                             except Exception:
                                 continue
+                        ExportService._burn_watermark(canvas, mark)
                         pdf_pages.append(canvas.make_blob(format="pdf"))
                 # Merge page PDFs with pypdf — empty MagickWand sequences raise
                 # "wand contains no iterators" on some ImageMagick builds.
@@ -317,12 +338,7 @@ class ExportService:
                         pdf_bytes = empty.make_blob(format="pdf")
                 pdf_bytes = wrap_pdf_x(pdf_bytes)  # PDF/X-4 output intent when PDF_X_OUTPUT=True
                 pdf_key = storage_service.key_render(album_id, job_id, "album.pdf")
-                storage_service.s3.put_object(
-                    Bucket=storage_service.bucket_name,
-                    Key=pdf_key,
-                    Body=pdf_bytes,
-                    ContentType="application/pdf",
-                )
+                storage_service.put_bytes(pdf_bytes, pdf_key, "application/pdf")
                 pdf_url = storage_service.get_presigned_url(pdf_key, expires_in=86400 * 7)
 
                 job.status = "COMPLETED"

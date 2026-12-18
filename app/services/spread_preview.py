@@ -41,10 +41,19 @@ def render_spread_preview(psd_path: Path, blueprint: dict | None, destination: P
     scale = min(1.0, _MAX_EDGE / max(width, height))
     preview_w = max(1, int(width * scale))
     preview_h = max(1, int(height * scale))
-    if base is None:
-        image = Image.new("RGB", (preview_w, preview_h), _PAPER)
-    else:
+    if base is not None:
+        # The admin preview shows the PSD design exactly: no fold line, slot
+        # fills, outlines or labels. The page draws a slot outline on hover.
+        # Box-reduce the 8400 px composite by a whole factor first (fast, exact
+        # averaging), then a short LANCZOS pass to the preview size.
+        factor = max(1, min(base.width // max(preview_w, 1), base.height // max(preview_h, 1)))
+        if factor > 1:
+            base = base.reduce(factor)
         image = base.resize((preview_w, preview_h), Image.Resampling.LANCZOS)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        image.save(destination, "PNG")
+        return True
+    image = Image.new("RGB", (preview_w, preview_h), _PAPER)
     draw = ImageDraw.Draw(image)
     _fold(draw, preview_w, preview_h)
     font = _font(max(12, preview_w // 70))

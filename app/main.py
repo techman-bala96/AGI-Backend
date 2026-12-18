@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 from .api.v1 import (
+    activity,
     admin_template_sets,
     albums,
     auth,
@@ -28,8 +29,10 @@ from .api.v1 import (
     studio_uploads,
     template_sets,
     templates,
+    video_studio,
 )
 from .core.config import settings
+from .core.guard import guard
 from .db.session import Base, engine, AsyncSessionLocal
 from .models import models  # noqa: F401 - ensure all tables are on Base.metadata
 from .models.models import EventType
@@ -123,16 +126,27 @@ async def lifespan(app: FastAPI):
 
     yield
 
-app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
+_docs = {} if not settings.HIDE_API_DOCS else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan, **_docs)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["ETag", "x-etag"],
-)
+if not settings.ACCESS_ALLOWLIST_ENFORCED:
+    # Local development: the UI runs on another port. The secure test host serves
+    # UI and API from one origin, so no cross-origin access is opened there.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["ETag", "x-etag"],
+    )
+app.middleware("http")(guard)
+
+
+@app.exception_handler(Exception)
+async def handle_unexpected(request, exc: Exception):
+    logger.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Something went wrong. Please try again."})
 
 
 @app.exception_handler(ProgrammingError)
@@ -143,8 +157,7 @@ async def handle_missing_table(request, exc: ProgrammingError):
         return JSONResponse(
             status_code=503,
             content={
-                "detail": "Database schema not applied. Run: cd backend && alembic upgrade head (or on Windows: .\\backend\\scripts\\run_migrations.ps1)",
-                "hint": "Then restart the API server.",
+                "detail": "Service is starting up. Please try again shortly.",
             },
         )
     raise exc
@@ -154,6 +167,7 @@ app.include_router(albums.router, prefix=f"{settings.API_V1_STR}/albums", tags=[
 app.include_router(edits.router, prefix=f"{settings.API_V1_STR}/albums", tags=["edits"])
 app.include_router(studio_uploads.router, prefix=settings.API_V1_STR, tags=["uploads"])
 app.include_router(film_bridge.router, prefix=settings.API_V1_STR, tags=["film"])
+app.include_router(video_studio.router, prefix=f"{settings.API_V1_STR}/video-studio", tags=["video-studio"])
 app.include_router(render.router, prefix=f"{settings.API_V1_STR}/render", tags=["render"])
 app.include_router(event_types.router, prefix=f"{settings.API_V1_STR}/event-types", tags=["event-types"])
 app.include_router(templates.router, prefix=f"{settings.API_V1_STR}/templates", tags=["templates"])
@@ -169,6 +183,7 @@ app.include_router(
     tags=["admin-template-sets"],
 )
 app.include_router(studio.router, prefix=settings.API_V1_STR, tags=["studio"])
+app.include_router(activity.router, prefix=settings.API_V1_STR, tags=["activity"])
 _drive_dir = Path(__file__).resolve().parent / "static" / "drive"
 _drive_dir.mkdir(parents=True, exist_ok=True)
 app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_drive_dir), name="drive-previews")
@@ -176,7 +191,7 @@ app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_driv
 
 @app.get("/")
 async def root():
-    return {"message": "Welcome to the AI Album Automation SaaS API"}
+    return {"message": "Album Intelligence"}
 
 
 @app.get("/health")

@@ -1,25 +1,103 @@
 [
   {
+    "id": "royal-strings",
+    "title": "Royal Strings & Piano",
+    "mood": "Romantic \u00b7 Ceremonial",
+    "bpm": 84,
+    "duration_s": 22.86,
+    "events": [
+      "wedding",
+      "reception",
+      "engagement"
+    ],
+    "file": "royal_strings.wav",
+    "studio": true,
+    "license": "Original composition. Royalty-free. Written for Album Intelligence."
+  },
+  {
+    "id": "warm-cinema",
+    "title": "Golden Hour Cinema",
+    "mood": "Warm \u00b7 Emotional",
+    "bpm": 90,
+    "duration_s": 21.33,
+    "events": [
+      "wedding",
+      "family",
+      "baby-shower",
+      "custom"
+    ],
+    "file": "warm_cinema.wav",
+    "studio": true,
+    "license": "Original composition. Royalty-free. Written for Album Intelligence."
+  },
+  {
+    "id": "celebration-groove",
+    "title": "Joyful Celebration",
+    "mood": "Upbeat \u00b7 Festive",
+    "bpm": 108,
+    "duration_s": 17.78,
+    "events": [
+      "birthday",
+      "reception",
+      "wedding",
+      "family"
+    ],
+    "file": "celebration_groove.wav",
+    "studio": true,
+    "license": "Original composition. Royalty-free. Written for Album Intelligence."
+  },
+  {
+    "id": "editorial-minimal",
+    "title": "Modern Editorial Pulse",
+    "mood": "Crisp \u00b7 Contemporary",
+    "bpm": 96,
+    "duration_s": 20.0,
+    "events": [
+      "corporate",
+      "engagement",
+      "custom",
+      "reception"
+    ],
+    "file": "editorial_minimal.wav",
+    "studio": true,
+    "license": "Original composition. Royalty-free. Written for Album Intelligence."
+  },
+  {
     "id": "wedding-bed",
     "title": "Mandap evening",
-    "events": ["wedding", "reception", "engagement"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "events": [
+      "wedding",
+      "reception",
+      "engagement"
+    ],
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "wedding.wav"
   },
   {
     "id": "birthday-bed",
     "title": "Afternoon lamp",
-    "events": ["birthday", "anniversary"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "events": [
+      "birthday",
+      "anniversary"
+    ],
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "birthday.wav"
   },
   {
     "id": "family-bed",
     "title": "Courtyard",
-    "events": ["baby-shower", "valaikappu", "maternity", "annaprasanam", "housewarming", "upanayanam", "naming"],
-    "license": "Original composition. Royalty-free. Written for Album Generation Intelligence. No third-party recording or sample.",
+    "events": [
+      "baby-shower",
+      "valaikappu",
+      "maternity",
+      "annaprasanam",
+      "housewarming",
+      "upanayanam",
+      "naming"
+    ],
+    "license": "Original composition. Royalty-free. Written for Album Intelligence. No third-party recording or sample.",
     "source": "Composed in-repo with app/static/music/compose.py. Not a published song.",
     "file": "family.wav"
   }

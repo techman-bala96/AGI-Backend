@@ -40,6 +40,19 @@ async def finalize_identity_from_sample_keys(
     """Average a face descriptor from each sample. ArcFace when the model is present."""
     import cv2
 
+    from .face_identity import available, identity_vector_from_bytes
+
+    if available():
+        samples = []
+        for key in sample_keys:
+            try:
+                samples.append(storage_service.get_bytes(key))
+            except Exception:
+                continue
+        vector = identity_vector_from_bytes(samples)
+        if vector is not None:
+            return vector.tolist(), None
+
     embeddings: list[np.ndarray] = []
     arcface = None
     try:
