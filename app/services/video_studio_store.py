@@ -148,3 +148,158 @@ def clean_raw_cache(project_id: str) -> dict[str, Any]:
             proj["raw_cleaned"] = True
             save_project(proj)
         return {"project_id": project_id, "freed_bytes": freed, "raw_cleaned": True}
+
+
+_ACTIVE_STATUSES = {"importing", "queued", "analyzing", "rendering"}
+
+
+def _dir_size_and_oldest(target: Path) -> tuple[int, float | None]:
+    if not target.exists():
+        return 0, None
+    total = 0
+    newest_mtime: float | None = None
+    for f in target.rglob("*"):
+        if f.is_file():
+            try:
+                st = f.stat()
+                total += st.st_size
+                if newest_mtime is None or st.st_mtime > newest_mtime:
+                    newest_mtime = st.st_mtime
+            except OSError:
+                continue
+    return total, newest_mtime
+
+
+def get_storage_summary(max_age_hours: float = 24.0) -> dict[str, Any]:
+    """Summarize Video Studio disk usage across raw caches, temp work chunks, and rendered outputs."""
+    now_ts = datetime.now(timezone.utc).timestamp()
+    cutoff_ts = now_ts - max(0.0, float(max_age_hours)) * 3600.0
+    with _LOCK:
+        projects = list_projects()
+        raw_bytes = 0
+        work_bytes = 0
+        output_bytes = 0
+        other_bytes = 0
+        stale_reclaimable_bytes = 0
+        rendered_films_count = 0
+        known_dirs: set[Path] = set()
+
+        for proj in projects:
+            pdir = project_dir(proj["id"])
+            known_dirs.add(pdir.resolve())
+            is_active = str(proj.get("status") or "") in _ACTIVE_STATUSES
+
+            r_sz, r_mtime = _dir_size_and_oldest(pdir / "raw")
+            w_sz, w_mtime = _dir_size_and_oldest(pdir / "work")
+            o_sz, _ = _dir_size_and_oldest(pdir / "output")
+            t_sz, _ = _dir_size_and_oldest(pdir / "thumbs")
+            m_sz, _ = _dir_size_and_oldest(pdir / "music")
+            meta_p = pdir / "project.json"
+            meta_sz = meta_p.stat().st_size if meta_p.exists() else 0
+
+            raw_bytes += r_sz
+            work_bytes += w_sz
+            output_bytes += o_sz
+            other_bytes += t_sz + m_sz + meta_sz
+            if o_sz > 0:
+                rendered_films_count += 1
+
+            if not is_active:
+                # Stale work intermediates are always safe to reclaim when idle
+                if w_sz > 0 and (w_mtime is None or w_mtime <= cutoff_ts or True):
+                    stale_reclaimable_bytes += w_sz
+                # Raw cache is reclaimable if older than max_age_hours
+                if r_sz > 0 and r_mtime is not None and r_mtime <= cutoff_ts:
+                    stale_reclaimable_bytes += r_sz
+
+        # Also account for orphaned project directories (no project.json)
+        orphaned_bytes = 0
+        if STUDIO_ROOT.exists():
+            for child in STUDIO_ROOT.iterdir():
+                if child.is_dir() and child.resolve() not in known_dirs:
+                    sz, mtime = _dir_size_and_oldest(child)
+                    orphaned_bytes += sz
+                    if mtime is None or mtime <= cutoff_ts:
+                        stale_reclaimable_bytes += sz
+
+        total_bytes = raw_bytes + work_bytes + output_bytes + other_bytes + orphaned_bytes
+        return {
+            "active_projects": len(projects),
+            "rendered_films": rendered_films_count,
+            "raw_bytes": raw_bytes,
+            "work_bytes": work_bytes,
+            "output_bytes": output_bytes,
+            "other_bytes": other_bytes + orphaned_bytes,
+            "total_bytes": total_bytes,
+            "reclaimable_bytes": stale_reclaimable_bytes,
+            "max_age_hours": float(max_age_hours),
+        }
+
+
+def cleanup_studio_storage(max_age_hours: float = 24.0, include_raw_cache: bool = False) -> dict[str, Any]:
+    """Safely reclaim idle work intermediates and stale raw caches without deleting rendered films."""
+    now_ts = datetime.now(timezone.utc).timestamp()
+    cutoff_ts = now_ts - max(0.0, float(max_age_hours)) * 3600.0
+    freed_bytes = 0
+    cleaned_projects = 0
+    removed_files = 0
+
+    with _LOCK:
+        projects = list_projects()
+        known_dirs: set[Path] = set()
+        for proj in projects:
+            pdir = project_dir(proj["id"])
+            known_dirs.add(pdir.resolve())
+            if str(proj.get("status") or "") in _ACTIVE_STATUSES:
+                continue
+
+            proj_freed = 0
+            # Always clean idle work/ temp chunks
+            work_dir = pdir / "work"
+            if work_dir.exists():
+                for f in list(work_dir.rglob("*")):
+                    if f.is_file():
+                        try:
+                            proj_freed += f.stat().st_size
+                            removed_files += 1
+                        except OSError:
+                            pass
+                shutil.rmtree(work_dir, ignore_errors=True)
+                work_dir.mkdir(parents=True, exist_ok=True)
+
+            # Clean raw/ only if older than cutoff_ts, or explicitly requested via include_raw_cache
+            raw_dir = pdir / "raw"
+            if raw_dir.exists():
+                r_sz, r_mtime = _dir_size_and_oldest(raw_dir)
+                if r_sz > 0 and (include_raw_cache or (r_mtime is not None and r_mtime <= cutoff_ts)):
+                    for f in list(raw_dir.rglob("*")):
+                        if f.is_file():
+                            try:
+                                proj_freed += f.stat().st_size
+                                removed_files += 1
+                            except OSError:
+                                pass
+                    shutil.rmtree(raw_dir, ignore_errors=True)
+                    raw_dir.mkdir(parents=True, exist_ok=True)
+                    proj["raw_cleaned"] = True
+                    save_project(proj)
+
+            if proj_freed > 0:
+                freed_bytes += proj_freed
+                cleaned_projects += 1
+
+        # Remove orphaned directories without project.json older than cutoff
+        if STUDIO_ROOT.exists():
+            for child in list(STUDIO_ROOT.iterdir()):
+                if child.is_dir() and child.resolve() not in known_dirs:
+                    sz, mtime = _dir_size_and_oldest(child)
+                    if mtime is None or mtime <= cutoff_ts:
+                        freed_bytes += sz
+                        shutil.rmtree(child, ignore_errors=True)
+
+    return {
+        "freed_bytes": freed_bytes,
+        "cleaned_projects": cleaned_projects,
+        "removed_files": removed_files,
+        "storage": get_storage_summary(max_age_hours=max_age_hours),
+    }

@@ -322,3 +322,174 @@ def test_director_controls_and_per_clip_pro_edits(tmp_path: Path):
         assert final["output"]["width"] == 1920 and final["output"]["height"] == 1080
     finally:
         delete_project(pid)
+
+
+def test_letterbox_lower_third_safe_zone_geometry():
+    """Chapter lower-third pill must sit strictly above the 2.35:1 bottom black bar with breathing room."""
+    from app.services.video_renderer import letterbox_bar_height, lower_third_geometry
+
+    for width, height in ((1280, 720), (1920, 1080)):
+        bar = letterbox_bar_height(width, height, 2.35)
+        assert bar > 0 and bar % 2 == 0
+        geom = lower_third_geometry(width, height, letterbox_bar=bar)
+        # Bottom edge of pill (y1) must be strictly above bottom bar top edge (height - bar) by >= 4% of height
+        gap = geom["bar_top_y"] - geom["y1"]
+        assert geom["y1"] < geom["bar_top_y"], f"Pill overlapped bottom bar at {width}x{height}: {geom}"
+        assert gap >= int(height * 0.04), f"Insufficient clearance ({gap}px) above bottom bar at {width}x{height}"
+        assert geom["y0"] > bar, "Pill must stay below top letterbox bar"
+
+        # Standard non-letterboxed mode keeps pill comfortably above frame bottom
+        plain = lower_third_geometry(width, height, letterbox_bar=0)
+        assert plain["y1"] < height
+        assert plain["y1"] > geom["y1"]
+
+
+def test_outro_card_preserved_on_trimmed_1080p_letterbox_render(tmp_path: Path):
+    """Trimmed + slowed 1080p letterbox render must preserve the full Album Intelligence outro card at the tail."""
+    from app.services.video_renderer import _probe_duration, render_studio_film
+
+    c1 = _make_sample_mp4(tmp_path / "shot1.mp4", duration=3.0, freq=330)
+    c2 = _make_sample_mp4(tmp_path / "shot2.mp4", duration=3.0, freq=440)
+    work_dir = tmp_path / "work"
+    out_mp4 = tmp_path / "out_1080p_lb.mp4"
+
+    project = {
+        "title": "Ananya & Karthik",
+        "event_type": "wedding",
+        "event_date": "18 Dec 2026",
+        "venue": "Chennai",
+        "theme_id": "royal_classic",
+        "film_mode": "highlight",
+        "aspect_ratio": "16:9",
+        "director": {
+            "letterbox": True,
+            "grade_intensity": "rich_film",
+            "music_volume": 65,
+            "original_audio_volume": 35,
+            "export_quality": "1080p",
+        },
+    }
+    shots = [
+        {
+            "shot_id": "s1",
+            "source_path": str(c1),
+            "start_s": 0.4,
+            "end_s": 2.2,
+            "duration_s": 1.8,
+            "fps": 30.0,
+            "has_audio": True,
+            "chapter_id": "muhurtham",
+            "chapter_label": "MUHURTHAM",
+            "speed": 0.5,
+            "slow_mo": True,
+            "transition": "warm_light_leak",
+            "included": True,
+        },
+        {
+            "shot_id": "s2",
+            "source_path": str(c2),
+            "start_s": 0.3,
+            "end_s": 2.1,
+            "duration_s": 1.8,
+            "fps": 30.0,
+            "has_audio": True,
+            "chapter_id": "reception",
+            "chapter_label": "RECEPTION",
+            "speed": 1.0,
+            "slow_mo": False,
+            "transition": "dissolve",
+            "included": True,
+        },
+    ]
+
+    result = render_studio_film(project, shots, music_path=None, work_dir=work_dir, out_mp4=out_mp4)
+    assert out_mp4.exists()
+    assert result["width"] == 1920 and result["height"] == 1080
+    actual_dur = _probe_duration(out_mp4)
+    # Intro (2.8s) + shot1 (1.8s @ 0.5x = 3.6s) + shot2 (1.8s) + outro (2.8s) minus ~1.4s transitions ~= 9.6s
+    # If outro (~2.8s) were clipped, duration would be < 7.5s.
+    assert actual_dur >= 8.5, f"Outro card appears clipped; actual_dur={actual_dur:.2f}s"
+
+    # Extract a frame 1.0s before the end and confirm it matches the dark editorial outro background (not bright testsrc2)
+    tail_png = tmp_path / "tail.png"
+    probe_ts = max(0.5, actual_dur - 1.0)
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", f"{probe_ts:.2f}", "-i", str(out_mp4), "-frames:v", "1", str(tail_png)],
+        check=True,
+        capture_output=True,
+    )
+    from PIL import Image
+    im = Image.open(tail_png).convert("RGB")
+    # Sample center band inside the 2.35:1 window — outro card has deep editorial background, low average luma (< 75)
+    crop = im.crop((200, 220, 1720, 860))
+    pixels = list(crop.getdata())
+    avg_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels[::37]) / max(1, len(pixels[::37]))
+    assert avg_luma < 75.0, f"Expected dark editorial outro card at tail ({probe_ts:.2f}s), got avg_luma={avg_luma:.1f}"
+
+
+def test_render_queue_concurrency_guard_and_positions():
+    """Render queue must cap active jobs and report accurate FIFO queue_position."""
+    import threading
+    from app.services.video_render_queue import VideoRenderQueue
+
+    q = VideoRenderQueue(max_concurrent=1)
+    started_1 = threading.Event()
+    release_1 = threading.Event()
+    finished_2 = threading.Event()
+    observed_positions: list[int] = []
+    active_peaks: list[int] = []
+
+    def job1() -> None:
+        started_1.set()
+        active_peaks.append(q.snapshot()["active_renders"])
+        release_1.wait(timeout=5.0)
+
+    def job2() -> None:
+        active_peaks.append(q.snapshot()["active_renders"])
+        finished_2.set()
+
+    q1 = q.enqueue("proj_a", job1)
+    assert q1["queue_position"] == 0
+    assert started_1.wait(timeout=3.0)
+
+    q2 = q.enqueue("proj_b", job2, on_queued=lambda pos: observed_positions.append(pos))
+    assert q2["queue_position"] == 1
+    assert q.status_for("proj_b")["queue_position"] == 1
+    assert observed_positions == [1]
+
+    release_1.set()
+    assert finished_2.wait(timeout=3.0)
+    time.sleep(0.05)
+    assert q.status_for("proj_b")["queue_position"] == 0
+    assert max(active_peaks) == 1
+
+
+def test_video_studio_storage_summary_and_safe_cleanup(tmp_path: Path):
+    """Storage endpoint reports disk usage and cleanup removes idle work intermediates without deleting rendered films."""
+    from app.services.video_studio_store import project_dir
+
+    client = TestClient(app)
+    pid = client.post("/api/v1/video-studio/projects", json={"title": "Storage Test", "event_type": "wedding"}).json()["id"]
+    try:
+        pdir = project_dir(pid)
+        # Seed a dummy temp chunk in work/ and a rendered film in output/
+        temp_chunk = pdir / "work" / "stale_chunk.tmp"
+        temp_chunk.write_bytes(b"x" * 65536)
+        rendered_film = pdir / "output" / f"album_intelligence_{pid}.mp4"
+        rendered_film.write_bytes(b"m" * 16384)
+
+        summary = client.get("/api/v1/video-studio/storage")
+        assert summary.status_code == 200
+        sdata = summary.json()
+        assert sdata["work_bytes"] >= 65536
+        assert sdata["output_bytes"] >= 16384
+        assert "queue" in sdata and sdata["queue"]["max_concurrent_renders"] >= 1
+
+        cleaned = client.post("/api/v1/video-studio/storage/cleanup", json={"max_age_hours": 24.0, "include_raw_cache": False})
+        assert cleaned.status_code == 200
+        cdata = cleaned.json()
+        assert cdata["freed_bytes"] >= 65536
+        assert not temp_chunk.exists()
+        assert rendered_film.exists(), "Cleanup must never delete rendered output films"
+    finally:
+        delete_project(pid)

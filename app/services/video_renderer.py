@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .video_render_queue import get_ffmpeg_threads
 from .video_themes import (
     get_aspect_ratio,
     get_event_profile,
@@ -34,6 +35,26 @@ def _run_ffmpeg(cmd: list[str], label: str = "ffmpeg") -> None:
         raise RuntimeError(f"{label} failed: {tail}")
 
 
+def _probe_duration(path: Path) -> float:
+    """Return actual media duration in seconds using ffprobe (0.0 if unreadable)."""
+    if not path.exists():
+        return 0.0
+    for args in (
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+    ):
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
+            val = (proc.stdout or "").strip().splitlines()
+            if proc.returncode == 0 and val:
+                dur = float(val[0])
+                if dur > 0.0:
+                    return dur
+        except Exception:
+            continue
+    return 0.0
+
+
 def _load_font(kind: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     path = resolve_font(kind)
     if path:
@@ -42,6 +63,34 @@ def _load_font(kind: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.Image
         except Exception:
             pass
     return ImageFont.load_default()
+
+
+def _draw_thoranam_crest(draw: ImageDraw.ImageDraw, cx: int, cy: int, size: int, accent: tuple[int, int, int]) -> None:
+    """Draw a minimal, crisp Thoranam Frame geometric crest centered at (cx, cy)."""
+    w = max(24, size)
+    h = int(round(w * 0.78))
+    x0 = cx - w // 2
+    y0 = cy - h // 2
+    stroke = max(2, int(round(w * 0.085)))
+    draw.rounded_rectangle(
+        (x0, y0, x0 + w, y0 + h),
+        radius=max(4, int(round(w * 0.18))),
+        outline=(*accent, 195),
+        width=stroke,
+    )
+    # Three delicate hanging thoranam droplets from the top frame bar
+    droplet_xs = (cx - int(w * 0.19), cx, cx + int(w * 0.19))
+    droplet_hs = (int(h * 0.34), int(h * 0.44), int(h * 0.34))
+    droplet_w = max(3, int(round(w * 0.11)))
+    top_y = y0 + stroke // 2
+    for dx, dh in zip(droplet_xs, droplet_hs):
+        poly = [
+            (dx, top_y),
+            (dx + droplet_w // 2, top_y + int(dh * 0.55)),
+            (dx, top_y + dh),
+            (dx - droplet_w // 2, top_y + int(dh * 0.55)),
+        ]
+        draw.polygon(poly, fill=(*accent, 215))
 
 
 def _create_editorial_card_png(
@@ -53,6 +102,7 @@ def _create_editorial_card_png(
     title: str,
     subtitle: str,
     footer: str = "",
+    letterbox_bar: int = 0,
 ) -> Path:
     """Render an ultra-crisp anti-aliased editorial title/outro/chapter card."""
     bg = theme["bg_rgb"]
@@ -61,7 +111,6 @@ def _create_editorial_card_png(
     text_rgb = theme["text_rgb"]
     muted = theme["muted_rgb"]
 
-    # Render radial luxury vignette canvas
     img = Image.new("RGB", (width, height), bg)
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -73,9 +122,18 @@ def _create_editorial_card_png(
         alpha = int(28 * (1.0 - frac))
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*glow, alpha))
 
-    # Subtle outer editorial frame border
-    pad = max(24, int(min(width, height) * 0.055))
-    draw.rectangle((pad, pad, width - pad, height - pad), outline=(*accent, 55), width=2)
+    bar = max(0, int(letterbox_bar))
+    pad_x = max(24, int(min(width, height) * 0.055))
+    if bar > 0:
+        inner_v = max(18, int(height * 0.032))
+        top_pad = bar + inner_v
+        bot_pad = height - bar - inner_v
+    else:
+        top_pad = pad_x
+        bot_pad = height - pad_x
+
+    # Subtle outer editorial frame border strictly inside safe cinema window
+    draw.rectangle((pad_x, top_pad, width - pad_x, bot_pad), outline=(*accent, 58), width=2)
 
     scale = min(width, height) / 720.0
     kicker_font = _load_font("sans_bold", max(14, int(18 * scale)))
@@ -88,32 +146,66 @@ def _create_editorial_card_png(
     while title_font.getlength(clean_title) > width * 0.82 and getattr(title_font, "size", 32) > 26:
         title_font = _load_font(theme.get("title_font", "serif_bold"), int(title_font.size * 0.88))
 
-    # Spaced uppercase kicker
     spaced_kicker = "  ".join(list((kicker or "").upper()))
-    y_center = cy - int(18 * scale)
+    y_center = cy - int(10 * scale)
+
+    # Subtle Thoranam Frame crest above the kicker when vertical space allows
+    crest_size = max(26, int(34 * scale))
+    crest_y = y_center - int(116 * scale)
+    if crest_y - crest_size // 2 > top_pad + int(12 * scale):
+        _draw_thoranam_crest(draw, cx, crest_y, crest_size, accent)
 
     if spaced_kicker:
         kw = draw.textlength(spaced_kicker, font=kicker_font)
-        draw.text((cx - kw / 2, y_center - int(74 * scale)), spaced_kicker, fill=(*accent, 235), font=kicker_font)
+        draw.text((cx - kw / 2, y_center - int(70 * scale)), spaced_kicker, fill=(*accent, 235), font=kicker_font)
 
     # Expanding gold hairline above title
     line_w = int(min(width * 0.24, 190 * scale))
-    draw.line((cx - line_w // 2, y_center - int(34 * scale), cx + line_w // 2, y_center - int(34 * scale)), fill=(*accent, 190), width=2)
+    draw.line((cx - line_w // 2, y_center - int(32 * scale), cx + line_w // 2, y_center - int(32 * scale)), fill=(*accent, 190), width=2)
 
     tw = draw.textlength(clean_title, font=title_font)
     draw.text((cx - tw / 2, y_center - int(14 * scale)), clean_title, fill=(*text_rgb, 255), font=title_font)
 
     if subtitle:
         sw = draw.textlength(subtitle, font=sub_font)
-        draw.text((cx - sw / 2, y_center + int(68 * scale)), subtitle, fill=(*muted, 235), font=sub_font)
+        draw.text((cx - sw / 2, y_center + int(66 * scale)), subtitle, fill=(*muted, 235), font=sub_font)
 
     if footer:
         fw = draw.textlength(footer, font=foot_font)
-        draw.text((cx - fw / 2, height - pad - int(34 * scale)), footer, fill=(*muted, 175), font=foot_font)
+        foot_y = bot_pad - int(32 * scale)
+        draw.text((cx - fw / 2, foot_y), footer, fill=(*muted, 195), font=foot_font)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_png, "PNG")
     return out_png
+
+
+def lower_third_geometry(width: int, height: int, letterbox_bar: int = 0) -> dict[str, int]:
+    """Compute safe-zone coordinates for the chapter lower-third pill.
+
+    When letterbox_bar > 0, positions the pill strictly above the bottom black
+    bar with at least 4.5% frame height breathing clearance so it never touches
+    or overlaps the matte edge.
+    """
+    scale = min(width, height) / 720.0
+    pill_h = int(round(42 * scale))
+    x0 = int(round(42 * scale))
+    bar = max(0, int(letterbox_bar))
+    if bar > 0:
+        clearance = max(int(round(height * 0.045)), int(round(36 * scale)))
+        bottom_margin = bar + clearance
+    else:
+        bottom_margin = int(round(42 * scale))
+    y1 = height - bottom_margin
+    y0 = max(bar + int(round(12 * scale)), y1 - pill_h)
+    return {
+        "x0": x0,
+        "y0": y0,
+        "y1": y0 + pill_h,
+        "pill_h": pill_h,
+        "bottom_margin": bottom_margin,
+        "bar_top_y": height - bar,
+    }
 
 
 def _create_lower_third_png(
@@ -125,7 +217,7 @@ def _create_lower_third_png(
     chapter_label: str,
     bottom_inset: int = 0,
 ) -> Path:
-    """Create a sleek transparent lower-third chapter title overlay."""
+    """Create a sleek transparent lower-third chapter title overlay strictly in the safe zone."""
     accent = theme["accent_rgb"]
     text_rgb = theme["text_rgb"]
     bg = theme["bg_rgb"]
@@ -143,16 +235,17 @@ def _create_lower_third_png(
     w_num = draw.textlength(text_num, font=num_font)
     w_lbl = draw.textlength(text_lbl, font=lbl_font)
     pill_w = int(w_num + w_lbl + 44 * scale)
-    pill_h = int(42 * scale)
 
-    x0 = int(42 * scale)
-    y0 = height - int(84 * scale) - int(bottom_inset)
+    geom = lower_third_geometry(width, height, letterbox_bar=bottom_inset)
+    x0 = geom["x0"]
+    y0 = geom["y0"]
+    pill_h = geom["pill_h"]
 
     draw.rounded_rectangle(
         (x0, y0, x0 + pill_w, y0 + pill_h),
         radius=int(8 * scale),
-        fill=(*bg, 172),
-        outline=(*accent, 145),
+        fill=(*bg, 178),
+        outline=(*accent, 155),
         width=2,
     )
     # Left gold accent bar
@@ -165,7 +258,6 @@ def _create_lower_third_png(
     out_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_png, "PNG")
     return out_png
-
 
 
 SPEED_PRESETS = (0.5, 0.68, 1.0)
@@ -212,11 +304,11 @@ def _render_card_clip(
     width: int,
     height: int,
     letterbox_bar: int = 0,
-) -> Path:
+    threads: int = 2,
+) -> tuple[Path, float]:
     """Turn a static editorial PNG card into a smoothly animated, fading 30fps video clip with silent audio."""
     frames = max(30, int(round(duration_s * FPS)))
     fade_out_st = max(0.2, duration_s - 0.55)
-    # Gentle subtle zoom (1.0 -> 1.035) + crisp fade in/out
     vf = (
         f"scale={width}:{height},"
         f"zoompan=z='1+0.035*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={FPS},"
@@ -227,16 +319,20 @@ def _render_card_clip(
     cmd = [
         "ffmpeg",
         "-y",
+        "-threads",
+        str(threads),
         "-loop",
         "1",
         "-i",
         str(png_path),
         "-f",
         "lavfi",
+        "-t",
+        f"{duration_s:.3f}",
         "-i",
         f"anullsrc=r={AUDIO_RATE}:cl=stereo",
         "-t",
-        f"{duration_s:.2f}",
+        f"{duration_s:.3f}",
         "-vf",
         vf,
         "-c:v",
@@ -253,11 +349,11 @@ def _render_card_clip(
         str(AUDIO_RATE),
         "-ac",
         "2",
-        "-shortest",
         str(out_mp4),
     ]
     _run_ffmpeg(cmd, f"card:{out_mp4.name}")
-    return out_mp4
+    actual = _probe_duration(out_mp4) or duration_s
+    return out_mp4, round(actual, 3)
 
 
 def _render_shot_segment(
@@ -269,6 +365,7 @@ def _render_shot_segment(
     lower_third_png: Path | None = None,
     grade_intensity: str = "cinematic",
     letterbox_bar: int = 0,
+    threads: int = 2,
 ) -> tuple[Path, float]:
     """Render one normalized, colour-graded shot segment (with optional slow-mo & lower-third overlay)."""
     src = Path(shot["source_path"])
@@ -284,11 +381,10 @@ def _render_shot_segment(
         stretch = 1.0 if speed >= 0.999 else max(1.0, 1.0 / max(0.25, speed))
         slow_mo = stretch > 1.001
     elif slow_mo:
-        # Slow-mo stretch factor: 1.55x for high-fps footage (native smooth), 1.35x with fast linear blend for 24-30fps
         stretch = 1.55 if src_fps >= 48.0 else 1.35
     else:
         stretch = 1.0
-    out_dur = round(raw_dur * stretch, 2)
+    out_dur = round(raw_dur * stretch, 3)
 
     scale_crop = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
@@ -302,22 +398,20 @@ def _render_shot_segment(
         if src_fps >= 48.0:
             speed_vf = f"setpts={stretch:.3f}*PTS,fps={FPS}"
         else:
-            # Fast smooth frame blending (runs in <0.5s vs 30s for optical flow)
             speed_vf = f"setpts={stretch:.3f}*PTS,framerate=fps={FPS}:interp_start=0:interp_end=255:scene=8.2"
     else:
         speed_vf = f"fps={FPS}"
 
     base_vf = f"{scale_crop},{speed_vf},{grade}"
 
-    cmd = ["ffmpeg", "-y", "-ss", f"{start_s:.2f}", "-t", f"{raw_dur:.2f}", "-i", str(src)]
+    cmd = ["ffmpeg", "-y", "-threads", str(threads), "-ss", f"{start_s:.3f}", "-t", f"{raw_dur:.3f}", "-i", str(src)]
 
-    # Attach silent audio generator if clip has no audio stream
     if not has_audio:
-        cmd.extend(["-f", "lavfi", "-t", f"{out_dur:.2f}", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"])
+        cmd.extend(["-f", "lavfi", "-t", f"{out_dur:.3f}", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"])
 
     if lower_third_png and lower_third_png.exists():
         lt_idx = 1 if has_audio else 2
-        cmd.extend(["-loop", "1", "-t", f"{out_dur:.2f}", "-i", str(lower_third_png)])
+        cmd.extend(["-loop", "1", "-t", f"{out_dur:.3f}", "-i", str(lower_third_png)])
         lt_out_st = max(1.2, min(out_dur - 0.55, 2.8))
         fc = (
             f"[0:v]{base_vf}[base];"
@@ -331,16 +425,16 @@ def _render_shot_segment(
     if has_audio:
         if slow_mo:
             atempo = max(0.5, min(1.0, 1.0 / stretch))
-            cmd.extend(["-map", "0:a:0", "-af", f"atempo={atempo:.3f},aresample={AUDIO_RATE}"])
+            cmd.extend(["-map", "0:a:0", "-af", f"atempo={atempo:.3f},aresample={AUDIO_RATE},apad=whole_dur={out_dur:.3f}"])
         else:
-            cmd.extend(["-map", "0:a:0", "-af", f"aresample={AUDIO_RATE}"])
+            cmd.extend(["-map", "0:a:0", "-af", f"aresample={AUDIO_RATE},apad=whole_dur={out_dur:.3f}"])
     else:
         cmd.extend(["-map", "1:a"])
 
     cmd.extend(
         [
             "-t",
-            f"{out_dur:.2f}",
+            f"{out_dur:.3f}",
             "-c:v",
             "libx264",
             "-preset",
@@ -359,8 +453,8 @@ def _render_shot_segment(
         ]
     )
     _run_ffmpeg(cmd, f"seg:{out_mp4.name}")
-    return out_mp4, out_dur
-
+    actual = _probe_duration(out_mp4) or out_dur
+    return out_mp4, round(actual, 3)
 
 
 def _gain(percent: Any, default: float) -> float:
@@ -392,31 +486,39 @@ def _xfade_batch(
     transition: str,
     trans_dur: float,
     edge_styles: list[str | None] | None = None,
+    threads: int = 2,
 ) -> tuple[Path, float]:
-    """Smoothly join a batch of segments using xfade + acrossfade.
-
-    edge_styles[i] is the director's transition into clips[i + 1] (None = theme default).
-    """
+    """Smoothly join a batch of segments using xfade + acrossfade with verified durations."""
     if len(clips) == 1:
-        return clips[0]
+        p, est = clips[0]
+        return p, round(_probe_duration(p) or est, 3)
 
-    cmd = ["ffmpeg", "-y"]
-    for p, _ in clips:
+    # Probe actual durations so xfade offsets can never overshoot and drop trailing clips/outro
+    verified: list[tuple[Path, float]] = []
+    for p, est in clips:
+        real_dur = _probe_duration(p)
+        verified.append((p, real_dur if real_dur > 0.1 else max(0.2, est)))
+
+    cmd = ["ffmpeg", "-y", "-threads", str(threads)]
+    for p, _ in verified:
         cmd.extend(["-i", str(p)])
 
     v_parts: list[str] = []
     a_parts: list[str] = []
     cur_v = "[0:v]"
     cur_a = "[0:a]"
-    timeline_dur = clips[0][1]
+    timeline_dur = verified[0][1]
 
-    for i in range(1, len(clips)):
-        next_dur = clips[i][1]
+    for i in range(1, len(verified)):
+        next_dur = verified[i][1]
         style = edge_styles[i - 1] if edge_styles and i - 1 < len(edge_styles) else None
         xname, want = _transition_spec(style, transition, trans_dur)
         td = min(want, timeline_dur * 0.35, next_dur * 0.35)
         td = max(0.04 if style == "clean_cut" else 0.15, round(td, 2))
-        offset = max(0.02, round(timeline_dur - td, 3))
+        # Clamp strictly inside timeline_dur so xfade always reaches clip i
+        offset = max(0.02, round(max(0.02, timeline_dur - td), 3))
+        if offset + td > timeline_dur:
+            offset = max(0.02, round(timeline_dur - td - 0.01, 3))
         out_v = f"[v{i}]"
         out_a = f"[a{i}]"
         if xname == "custom":
@@ -430,7 +532,7 @@ def _xfade_batch(
         a_parts.append(f"{cur_a}[{i}:a]acrossfade=d={td:.2f}:c1=tri:c2=tri{out_a}")
         cur_v = out_v
         cur_a = out_a
-        timeline_dur = timeline_dur + next_dur - td
+        timeline_dur = offset + next_dur
 
     fc = ";".join(v_parts + a_parts)
     cmd.extend(
@@ -461,7 +563,8 @@ def _xfade_batch(
         ]
     )
     _run_ffmpeg(cmd, f"xfade:{out_mp4.name}")
-    return out_mp4, round(timeline_dur, 2)
+    actual = _probe_duration(out_mp4) or timeline_dur
+    return out_mp4, round(actual, 3)
 
 
 def _concat_chunks(chunks: list[Path], out_mp4: Path, work_dir: Path) -> Path:
@@ -493,40 +596,57 @@ def _mix_bgm_and_finalize(
     total_dur: float,
     orig_gain: float,
     bgm_gain: float,
-) -> Path:
-    """Mix looped beat-synced BGM with calibrated original footage audio & smooth fade-in/fade-out."""
+    threads: int = 2,
+) -> float:
+    """Mix looped beat-synced BGM with calibrated original audio & smooth fade-out, preserving full video duration."""
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    fade_out_st = max(0.5, total_dur - 1.6)
+    actual_dur = _probe_duration(video_mp4) or total_dur
+    fade_out_d = min(1.6, max(0.6, actual_dur * 0.25))
+    fade_out_st = max(0.2, actual_dur - fade_out_d)
+    orig_fade_st = max(0.2, actual_dur - 0.8)
 
     if not music_path or not music_path.exists():
         cmd = [
             "ffmpeg",
             "-y",
+            "-threads",
+            str(threads),
             "-i",
             str(video_mp4),
+            "-af",
+            f"aresample={AUDIO_RATE},apad=whole_dur={actual_dur:.3f},afade=t=out:st={orig_fade_st:.2f}:d=0.75",
+            "-t",
+            f"{actual_dur:.3f}",
             "-c:v",
             "copy",
             "-c:a",
             "aac",
             "-b:a",
             "192k",
+            "-ar",
+            str(AUDIO_RATE),
+            "-ac",
+            "2",
             "-movflags",
             "+faststart",
             str(out_mp4),
         ]
         _run_ffmpeg(cmd, "finalize_no_bgm")
-        return out_mp4
+        return round(_probe_duration(out_mp4) or actual_dur, 2)
 
     fc = (
-        f"[0:a]volume={orig_gain:.2f},aresample={AUDIO_RATE}[orig];"
-        f"[1:a]aresample={AUDIO_RATE},volume={bgm_gain:.2f},"
-        f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.5[bgm];"
+        f"[0:a]volume={orig_gain:.2f},aresample={AUDIO_RATE},apad=whole_dur={actual_dur:.3f},"
+        f"afade=t=out:st={orig_fade_st:.2f}:d=0.75[orig];"
+        f"[1:a]aresample={AUDIO_RATE},atrim=0:{actual_dur:.3f},asetpts=PTS-STARTPTS,volume={bgm_gain:.2f},"
+        f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d={fade_out_d:.2f}[bgm];"
         f"[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,"
         f"alimiter=limit=0.95[aout]"
     )
     cmd = [
         "ffmpeg",
         "-y",
+        "-threads",
+        str(threads),
         "-i",
         str(video_mp4),
         "-stream_loop",
@@ -539,6 +659,8 @@ def _mix_bgm_and_finalize(
         "0:v",
         "-map",
         "[aout]",
+        "-t",
+        f"{actual_dur:.3f}",
         "-c:v",
         "copy",
         "-c:a",
@@ -549,13 +671,12 @@ def _mix_bgm_and_finalize(
         str(AUDIO_RATE),
         "-ac",
         "2",
-        "-shortest",
         "-movflags",
         "+faststart",
         str(out_mp4),
     ]
     _run_ffmpeg(cmd, "mix_bgm")
-    return out_mp4
+    return round(_probe_duration(out_mp4) or actual_dur, 2)
 
 
 def render_studio_film(
@@ -584,6 +705,7 @@ def render_studio_film(
     grade_intensity = str(director.get("grade_intensity") or "cinematic")
     letterbox_on = bool(director.get("letterbox", False))
     bar = letterbox_bar_height(width, height) if letterbox_on else 0
+    ffmpeg_threads = get_ffmpeg_threads(export_quality)
 
     active_shots = [dict(s) for s in shots if s.get("included", True)]
     if not active_shots:
@@ -593,7 +715,7 @@ def render_studio_film(
         if progress_cb:
             progress_cb(pct, stage)
 
-    # 1. Render Intro & Outro editorial title cards
+    # 1. Render Intro & Outro editorial title cards (letterbox-safe)
     _prog(38, "Rendering animated editorial title cards…")
     title = project.get("title") or "Our Celebration"
     date_str = (project.get("event_date") or "").strip()
@@ -608,6 +730,7 @@ def render_studio_film(
         kicker=profile["kicker"],
         title=title,
         subtitle=subtitle,
+        letterbox_bar=bar,
     )
     outro_png = _create_editorial_card_png(
         work_dir / "outro.png",
@@ -618,13 +741,13 @@ def render_studio_film(
         title=profile["outro_line"],
         subtitle=subtitle,
         footer="Crafted with Album Intelligence",
+        letterbox_bar=bar,
     )
 
     intro_dur = 2.8
-    outro_dur = 2.6
+    outro_dur = 2.8
 
     # Lower-thirds appear when a chapter begins, numbered 01, 02, 03... in playback order
-    # (never the profile's template number, so the film never opens on "03").
     lt_map: dict[int, Path] = {}
     prev_key: str | None = None
     chapter_seq = 0
@@ -647,14 +770,15 @@ def render_studio_film(
             )
             lt_map[idx] = lt_png
 
-    # 2. Render intro, outro, and all shot segments in parallel!
+    # 2. Render intro, outro, and all shot segments in parallel (RAM-safe worker cap for 1080p)
     _prog(48, f"Applying colour grade, slow-mo & effects across {len(active_shots)} shots…")
-    max_workers = min(4, max(1, os.cpu_count() or 2))
+    cpu_workers = max(1, os.cpu_count() or 2)
+    max_workers = min(2, cpu_workers) if export_quality == "1080p" else min(4, cpu_workers)
 
     ordered_segments: list[tuple[Path, float]] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        f_intro = pool.submit(_render_card_clip, intro_png, work_dir / "000_intro.mp4", intro_dur, width, height, bar)
-        f_outro = pool.submit(_render_card_clip, outro_png, work_dir / "999_outro.mp4", outro_dur, width, height, bar)
+        f_intro = pool.submit(_render_card_clip, intro_png, work_dir / "000_intro.mp4", intro_dur, width, height, bar, ffmpeg_threads)
+        f_outro = pool.submit(_render_card_clip, outro_png, work_dir / "999_outro.mp4", outro_dur, width, height, bar, ffmpeg_threads)
         f_shots = [
             pool.submit(
                 _render_shot_segment,
@@ -666,24 +790,21 @@ def render_studio_film(
                 lt_map.get(idx),
                 grade_intensity,
                 bar,
+                ffmpeg_threads,
             )
             for idx, shot in enumerate(active_shots)
         ]
 
-        intro_mp4 = f_intro.result()
-        ordered_segments.append((intro_mp4, intro_dur))
+        ordered_segments.append(f_intro.result())
         for fut in f_shots:
             ordered_segments.append(fut.result())
-        outro_mp4 = f_outro.result()
-        ordered_segments.append((outro_mp4, outro_dur))
+        ordered_segments.append(f_outro.result())
 
-    # 3. Assemble in chunks of up to 8 clips with xfade dissolves (scales cleanly to 1-hour films)
+    # 3. Assemble in chunks of up to 8 clips with verified-duration xfade dissolves
     _prog(76, "Assembling beat-synced transitions & story chapters…")
     transition = theme.get("transition", "fade")
     trans_dur = float(theme.get("transition_duration", 0.45))
 
-    # Edge style into ordered_segments[k]: intro->first shot and last shot->outro use the theme;
-    # shot j -> shot j+1 uses shot j's chosen transition when set.
     edge_styles: list[str | None] = [None]
     for j in range(len(active_shots) - 1):
         edge_styles.append(active_shots[j].get("transition") or None)
@@ -700,36 +821,37 @@ def render_studio_film(
             transition=transition,
             trans_dur=trans_dur,
             edge_styles=edge_styles[c_idx : c_idx + len(batch) - 1],
+            threads=ffmpeg_threads,
         )
         if chunks:
             boundary_styles.append(edge_styles[c_idx - 1])
         chunks.append((chunk_mp4, chunk_dur))
 
-    # Join chunks with the same transitions (instead of a hard concat) so chapter boundaries stay smooth.
     assembled_mp4, total_dur = _xfade_batch(
         chunks,
         work_dir / "assembled.mp4",
         transition=transition,
         trans_dur=trans_dur,
         edge_styles=boundary_styles,
+        threads=ffmpeg_threads,
     )
-    total_dur = round(total_dur, 2)
 
-    # 4. Mix BGM + calibrated original audio and write fast-start HD MP4
+    # 4. Mix BGM + calibrated original audio and write fast-start HD MP4 (full outro guaranteed)
     _prog(90, "Mixing studio soundtrack & exporting HD MP4…")
-    _mix_bgm_and_finalize(
+    final_dur = _mix_bgm_and_finalize(
         assembled_mp4,
         music_path,
         out_mp4,
         total_dur=total_dur,
         orig_gain=_gain(director.get("original_audio_volume"), float(mode_cfg["orig_audio_gain"])),
         bgm_gain=_gain(director.get("music_volume"), float(mode_cfg["bgm_gain"])),
+        threads=ffmpeg_threads,
     )
     _prog(100, "Film ready")
 
     return {
         "output_path": str(out_mp4),
-        "duration_s": round(total_dur, 2),
+        "duration_s": round(final_dur, 2),
         "width": width,
         "height": height,
         "export_quality": export_quality,

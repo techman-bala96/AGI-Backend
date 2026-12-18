@@ -27,11 +27,14 @@ from ...services.video_ingest import (
     parse_drive_url,
     probe_video,
 )
+from ...services.video_render_queue import render_queue
 from ...services.video_renderer import render_studio_film
 from ...services.video_studio_store import (
     clean_raw_cache,
+    cleanup_studio_storage,
     create_project,
     delete_project,
+    get_storage_summary,
     list_projects,
     load_project,
     project_dir,
@@ -97,6 +100,11 @@ class TimelineUpdateIn(BaseModel):
     shots: list[ShotUpdateIn] | None = None
     director: DirectorIn | None = None
     rerender: bool = False
+
+
+class StorageCleanupIn(BaseModel):
+    max_age_hours: float = Field(default=24.0, ge=0.0, le=720.0)
+    include_raw_cache: bool = False
 
 
 SPEED_PRESETS = (0.5, 0.68, 1.0)
@@ -191,6 +199,8 @@ def _public_project(proj: dict[str, Any]) -> dict[str, Any]:
         "status": proj.get("status", "draft"),
         "progress": proj.get("progress", 0),
         "stage": proj.get("stage", ""),
+        "queue_position": render_queue.status_for(pid)["queue_position"],
+        "queue": render_queue.status_for(pid),
         "error": proj.get("error"),
         "clips": clips,
         "timeline": {
@@ -681,6 +691,31 @@ def _run_generate_job(project_id: str, reuse_timeline: bool = False) -> None:
         )
 
 
+def _enqueue_render(project_id: str, reuse_timeline: bool, active_stage: str) -> None:
+    def _on_queued(pos: int) -> None:
+        update_project(
+            project_id,
+            status="queued",
+            progress=4,
+            stage=f"Queued for render (position #{pos})…",
+            error=None,
+        )
+
+    qinfo = render_queue.enqueue(
+        project_id,
+        lambda: _run_generate_job(project_id, reuse_timeline),
+        on_queued=_on_queued,
+    )
+    if qinfo["queue_position"] == 0:
+        update_project(
+            project_id,
+            status="rendering" if reuse_timeline else "analyzing",
+            progress=15 if reuse_timeline else 5,
+            stage=active_stage,
+            error=None,
+        )
+
+
 @router.post("/projects/{project_id}/generate")
 async def api_generate_film(project_id: str):
     proj = load_project(project_id)
@@ -688,17 +723,10 @@ async def api_generate_film(project_id: str):
         raise HTTPException(status_code=404, detail="Video project not found")
     if not proj.get("clips"):
         raise HTTPException(status_code=400, detail="Please upload raw video clips or import from Google Drive first.")
-    if proj.get("status") in {"analyzing", "rendering", "importing"}:
+    if proj.get("status") in {"queued", "analyzing", "rendering", "importing"}:
         return _public_project(proj)
 
-    update_project(
-        project_id,
-        status="analyzing",
-        progress=5,
-        stage="Starting Album Intelligence video engine…",
-        error=None,
-    )
-    threading.Thread(target=_run_generate_job, args=(project_id, False), daemon=True).start()
+    _enqueue_render(project_id, reuse_timeline=False, active_stage="Starting Album Intelligence video engine…")
     return _public_project(load_project(project_id) or proj)
 
 
@@ -797,8 +825,7 @@ async def api_update_timeline(project_id: str, body: TimelineUpdateIn):
     save_project(proj)
 
     if body.rerender and proj.get("clips"):
-        update_project(project_id, status="rendering", progress=15, stage="Re-rendering with your updates…", error=None)
-        threading.Thread(target=_run_generate_job, args=(project_id, bool(shots)), daemon=True).start()
+        _enqueue_render(project_id, reuse_timeline=bool(shots), active_stage="Re-rendering with your updates…")
 
     return _public_project(load_project(project_id) or proj)
 
@@ -831,3 +858,27 @@ async def api_clean_raw_cache(project_id: str):
     if not load_project(project_id):
         raise HTTPException(status_code=404, detail="Video project not found")
     return clean_raw_cache(project_id)
+
+
+# ---------------------------------------------------------------------------
+# Studio Storage Hygiene & Queue Telemetry
+# ---------------------------------------------------------------------------
+
+@router.get("/storage")
+async def api_video_storage_summary(max_age_hours: float = 24.0):
+    return {
+        **get_storage_summary(max_age_hours=max_age_hours),
+        "queue": render_queue.snapshot(),
+    }
+
+
+@router.post("/storage/cleanup")
+async def api_video_storage_cleanup(body: StorageCleanupIn | None = None):
+    cfg = body or StorageCleanupIn()
+    return {
+        **cleanup_studio_storage(
+            max_age_hours=cfg.max_age_hours,
+            include_raw_cache=cfg.include_raw_cache,
+        ),
+        "queue": render_queue.snapshot(),
+    }
