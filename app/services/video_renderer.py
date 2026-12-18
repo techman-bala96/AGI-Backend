@@ -25,7 +25,12 @@ AUDIO_RATE = 44100
 def _run_ffmpeg(cmd: list[str], label: str = "ffmpeg") -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     if proc.returncode != 0:
-        tail = (proc.stderr or "")[-1200:]
+        lines = [
+            ln.strip() for ln in (proc.stderr or "").splitlines()
+            if ln.strip() and not ln.startswith(("[libx264", "[aac @", "frame=", "[out#"))
+            and "mb " not in ln and "Press [q]" not in ln
+        ]
+        tail = " | ".join(lines[-4:])[-600:] or (proc.stderr or "")[-400:]
         raise RuntimeError(f"{label} failed: {tail}")
 
 
@@ -118,6 +123,7 @@ def _create_lower_third_png(
     theme: dict[str, Any],
     chapter_number: str,
     chapter_label: str,
+    bottom_inset: int = 0,
 ) -> Path:
     """Create a sleek transparent lower-third chapter title overlay."""
     accent = theme["accent_rgb"]
@@ -140,7 +146,7 @@ def _create_lower_third_png(
     pill_h = int(42 * scale)
 
     x0 = int(42 * scale)
-    y0 = height - int(84 * scale)
+    y0 = height - int(84 * scale) - int(bottom_inset)
 
     draw.rounded_rectangle(
         (x0, y0, x0 + pill_w, y0 + pill_h),
@@ -161,12 +167,51 @@ def _create_lower_third_png(
     return out_png
 
 
+
+SPEED_PRESETS = (0.5, 0.68, 1.0)
+TRANSITION_STYLES = ("dissolve", "warm_light_leak", "film_fade", "clean_cut")
+GRADE_INTENSITIES = ("natural", "cinematic", "rich_film")
+EXPORT_QUALITIES = ("720p", "1080p")
+
+_WARM_LEAK_EXPR = (
+    "A*(1-P)+B*P+sin(PI*P)*(0.55+0.45*(1-X/W))*"
+    "(if(eq(PLANE,0),210,if(eq(PLANE,1),140,50)))"
+)
+
+
+def grade_for_intensity(theme: dict[str, Any], intensity: str | None) -> str:
+    """Theme grade scaled by the director's intensity: natural (soft), cinematic (theme), rich_film (deeper)."""
+    base = theme["grade_vf"]
+    key = (intensity or "cinematic").strip().lower()
+    if key == "natural":
+        return "eq=contrast=1.02:brightness=0.005:saturation=1.02"
+    if key == "rich_film":
+        return f"{base},eq=contrast=1.07:saturation=1.08:gamma=0.97,curves=preset=medium_contrast"
+    return base
+
+
+def letterbox_bar_height(width: int, height: int, ratio: float = 2.35) -> int:
+    """Height of each black bar that turns the frame into a 2.35:1 cinema window (even number)."""
+    window = width / ratio
+    bar = int(round((height - window) / 2.0))
+    bar -= bar % 2
+    return max(0, bar)
+
+
+def letterbox_filter(bar: int) -> str:
+    return (
+        f"drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,"
+        f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill"
+    )
+
+
 def _render_card_clip(
     png_path: Path,
     out_mp4: Path,
     duration_s: float,
     width: int,
     height: int,
+    letterbox_bar: int = 0,
 ) -> Path:
     """Turn a static editorial PNG card into a smoothly animated, fading 30fps video clip with silent audio."""
     frames = max(30, int(round(duration_s * FPS)))
@@ -175,7 +220,9 @@ def _render_card_clip(
     vf = (
         f"scale={width}:{height},"
         f"zoompan=z='1+0.035*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={FPS},"
-        f"fade=t=in:st=0:d=0.55,fade=t=out:st={fade_out_st:.2f}:d=0.50,format=yuv420p"
+        f"fade=t=in:st=0:d=0.55,fade=t=out:st={fade_out_st:.2f}:d=0.50,"
+        + (f"{letterbox_filter(letterbox_bar)}," if letterbox_bar > 0 else "")
+        + "format=yuv420p"
     )
     cmd = [
         "ffmpeg",
@@ -220,17 +267,24 @@ def _render_shot_segment(
     height: int,
     theme: dict[str, Any],
     lower_third_png: Path | None = None,
+    grade_intensity: str = "cinematic",
+    letterbox_bar: int = 0,
 ) -> tuple[Path, float]:
     """Render one normalized, colour-graded shot segment (with optional slow-mo & lower-third overlay)."""
     src = Path(shot["source_path"])
     start_s = float(shot["start_s"])
-    raw_dur = max(0.8, float(shot["duration_s"]))
+    raw_dur = max(0.4, float(shot["end_s"]) - float(shot["start_s"])) if shot.get("end_s") is not None else max(0.8, float(shot["duration_s"]))
     slow_mo = bool(shot.get("slow_mo", False))
     src_fps = float(shot.get("fps") or 30.0)
     has_audio = bool(shot.get("has_audio", False))
 
-    # Slow-mo stretch factor: 1.55x for high-fps footage (native smooth), 1.35x with fast linear blend for 24-30fps
-    if slow_mo:
+    speed = shot.get("speed")
+    if speed is not None:
+        speed = float(speed)
+        stretch = 1.0 if speed >= 0.999 else max(1.0, 1.0 / max(0.25, speed))
+        slow_mo = stretch > 1.001
+    elif slow_mo:
+        # Slow-mo stretch factor: 1.55x for high-fps footage (native smooth), 1.35x with fast linear blend for 24-30fps
         stretch = 1.55 if src_fps >= 48.0 else 1.35
     else:
         stretch = 1.0
@@ -240,7 +294,9 @@ def _render_shot_segment(
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height},setsar=1"
     )
-    grade = theme["grade_vf"]
+    grade = grade_for_intensity(theme, grade_intensity)
+    if letterbox_bar > 0:
+        grade = f"{grade},{letterbox_filter(letterbox_bar)}"
 
     if slow_mo:
         if src_fps >= 48.0:
@@ -270,14 +326,14 @@ def _render_shot_segment(
         )
         cmd.extend(["-filter_complex", fc, "-map", "[vout]"])
     else:
-        cmd.extend(["-vf", f"{base_vf},format=yuv420p", "-map", "0:v"])
+        cmd.extend(["-vf", f"{base_vf},format=yuv420p", "-map", "0:v:0"])
 
     if has_audio:
         if slow_mo:
             atempo = max(0.5, min(1.0, 1.0 / stretch))
-            cmd.extend(["-map", "0:a", "-af", f"atempo={atempo:.3f},aresample={AUDIO_RATE}"])
+            cmd.extend(["-map", "0:a:0", "-af", f"atempo={atempo:.3f},aresample={AUDIO_RATE}"])
         else:
-            cmd.extend(["-map", "0:a", "-af", f"aresample={AUDIO_RATE}"])
+            cmd.extend(["-map", "0:a:0", "-af", f"aresample={AUDIO_RATE}"])
     else:
         cmd.extend(["-map", "1:a"])
 
@@ -306,13 +362,41 @@ def _render_shot_segment(
     return out_mp4, out_dur
 
 
+
+def _gain(percent: Any, default: float) -> float:
+    """Director slider 0..100 -> linear gain; None keeps the film mode default."""
+    if percent is None:
+        return default
+    try:
+        return max(0.0, min(1.0, float(percent) / 100.0))
+    except (TypeError, ValueError):
+        return default
+
+
+def _transition_spec(style: str | None, theme_transition: str, theme_dur: float) -> tuple[str, float]:
+    """Map a director transition style to an ffmpeg xfade name and duration."""
+    if style == "dissolve":
+        return "fade", 0.5
+    if style == "warm_light_leak":
+        return "custom", 0.6
+    if style == "film_fade":
+        return "fadeblack", 0.55
+    if style == "clean_cut":
+        return "fade", 0.04
+    return theme_transition, theme_dur
+
+
 def _xfade_batch(
     clips: list[tuple[Path, float]],
     out_mp4: Path,
     transition: str,
     trans_dur: float,
+    edge_styles: list[str | None] | None = None,
 ) -> tuple[Path, float]:
-    """Smoothly join a batch of 1..8 segments using xfade + acrossfade."""
+    """Smoothly join a batch of segments using xfade + acrossfade.
+
+    edge_styles[i] is the director's transition into clips[i + 1] (None = theme default).
+    """
     if len(clips) == 1:
         return clips[0]
 
@@ -328,12 +412,21 @@ def _xfade_batch(
 
     for i in range(1, len(clips)):
         next_dur = clips[i][1]
-        td = min(trans_dur, timeline_dur * 0.35, next_dur * 0.35)
-        td = max(0.15, round(td, 2))
-        offset = max(0.05, round(timeline_dur - td, 3))
+        style = edge_styles[i - 1] if edge_styles and i - 1 < len(edge_styles) else None
+        xname, want = _transition_spec(style, transition, trans_dur)
+        td = min(want, timeline_dur * 0.35, next_dur * 0.35)
+        td = max(0.04 if style == "clean_cut" else 0.15, round(td, 2))
+        offset = max(0.02, round(timeline_dur - td, 3))
         out_v = f"[v{i}]"
         out_a = f"[a{i}]"
-        v_parts.append(f"{cur_v}[{i}:v]xfade=transition={transition}:duration={td:.2f}:offset={offset:.3f}{out_v}")
+        if xname == "custom":
+            v_parts.append(
+                f"{cur_v}format=gbrp[ga{i}];[{i}:v]format=gbrp[gb{i}];"
+                f"[ga{i}][gb{i}]xfade=transition=custom:duration={td:.2f}:offset={offset:.3f}:expr='{_WARM_LEAK_EXPR}',"
+                f"format=yuv420p{out_v}"
+            )
+        else:
+            v_parts.append(f"{cur_v}[{i}:v]xfade=transition={xname}:duration={td:.2f}:offset={offset:.3f}{out_v}")
         a_parts.append(f"{cur_a}[{i}:a]acrossfade=d={td:.2f}:c1=tri:c2=tri{out_a}")
         cur_v = out_v
         cur_a = out_a
@@ -480,10 +573,19 @@ def render_studio_film(
     mode_cfg = get_film_mode(project.get("film_mode"))
     ratio = get_aspect_ratio(project.get("aspect_ratio"))
 
-    width = int(ratio["width"])
-    height = int(ratio["height"])
+    director = project.get("director") or {}
+    export_quality = str(director.get("export_quality") or "720p")
+    if export_quality == "1080p":
+        width = int(ratio.get("hd_width") or ratio["width"])
+        height = int(ratio.get("hd_height") or ratio["height"])
+    else:
+        width = int(ratio["width"])
+        height = int(ratio["height"])
+    grade_intensity = str(director.get("grade_intensity") or "cinematic")
+    letterbox_on = bool(director.get("letterbox", False))
+    bar = letterbox_bar_height(width, height) if letterbox_on else 0
 
-    active_shots = [s for s in shots if s.get("included", True)]
+    active_shots = [dict(s) for s in shots if s.get("included", True)]
     if not active_shots:
         raise ValueError("No active shots selected in the timeline.")
 
@@ -521,20 +623,27 @@ def render_studio_film(
     intro_dur = 2.8
     outro_dur = 2.6
 
-    # Prepare lower-third PNGs for the opening shot of each chapter
-    seen_chapters: set[str] = set()
+    # Lower-thirds appear when a chapter begins, numbered 01, 02, 03... in playback order
+    # (never the profile's template number, so the film never opens on "03").
     lt_map: dict[int, Path] = {}
+    prev_key: str | None = None
+    chapter_seq = 0
     for idx, shot in enumerate(active_shots):
-        ch_id = str(shot.get("chapter_id") or "")
-        if ch_id and ch_id not in seen_chapters:
-            seen_chapters.add(ch_id)
+        ch_id = str(shot.get("chapter_id") or shot.get("chapter_label") or "")
+        if not ch_id:
+            continue
+        if ch_id != prev_key:
+            prev_key = ch_id
+            chapter_seq += 1
+            shot["chapter_number"] = f"{chapter_seq:02d}"
             lt_png = _create_lower_third_png(
                 work_dir / f"lt_{idx:03d}.png",
                 width,
                 height,
                 theme,
-                chapter_number=str(shot.get("chapter_number") or f"{len(seen_chapters):02d}"),
+                chapter_number=f"{chapter_seq:02d}",
                 chapter_label=str(shot.get("chapter_label") or "HIGHLIGHT"),
+                bottom_inset=bar,
             )
             lt_map[idx] = lt_png
 
@@ -544,8 +653,8 @@ def render_studio_film(
 
     ordered_segments: list[tuple[Path, float]] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        f_intro = pool.submit(_render_card_clip, intro_png, work_dir / "000_intro.mp4", intro_dur, width, height)
-        f_outro = pool.submit(_render_card_clip, outro_png, work_dir / "999_outro.mp4", outro_dur, width, height)
+        f_intro = pool.submit(_render_card_clip, intro_png, work_dir / "000_intro.mp4", intro_dur, width, height, bar)
+        f_outro = pool.submit(_render_card_clip, outro_png, work_dir / "999_outro.mp4", outro_dur, width, height, bar)
         f_shots = [
             pool.submit(
                 _render_shot_segment,
@@ -555,6 +664,8 @@ def render_studio_film(
                 height,
                 theme,
                 lt_map.get(idx),
+                grade_intensity,
+                bar,
             )
             for idx, shot in enumerate(active_shots)
         ]
@@ -571,9 +682,16 @@ def render_studio_film(
     transition = theme.get("transition", "fade")
     trans_dur = float(theme.get("transition_duration", 0.45))
 
+    # Edge style into ordered_segments[k]: intro->first shot and last shot->outro use the theme;
+    # shot j -> shot j+1 uses shot j's chosen transition when set.
+    edge_styles: list[str | None] = [None]
+    for j in range(len(active_shots) - 1):
+        edge_styles.append(active_shots[j].get("transition") or None)
+    edge_styles.append(None)
+
     chunk_size = 8
-    chunk_paths: list[Path] = []
-    total_dur = 0.0
+    chunks: list[tuple[Path, float]] = []
+    boundary_styles: list[str | None] = []
     for c_idx in range(0, len(ordered_segments), chunk_size):
         batch = ordered_segments[c_idx : c_idx + chunk_size]
         chunk_mp4, chunk_dur = _xfade_batch(
@@ -581,11 +699,21 @@ def render_studio_film(
             work_dir / f"chunk_{c_idx // chunk_size:03d}.mp4",
             transition=transition,
             trans_dur=trans_dur,
+            edge_styles=edge_styles[c_idx : c_idx + len(batch) - 1],
         )
-        chunk_paths.append(chunk_mp4)
-        total_dur += chunk_dur
+        if chunks:
+            boundary_styles.append(edge_styles[c_idx - 1])
+        chunks.append((chunk_mp4, chunk_dur))
 
-    assembled_mp4 = _concat_chunks(chunk_paths, work_dir / "assembled.mp4", work_dir)
+    # Join chunks with the same transitions (instead of a hard concat) so chapter boundaries stay smooth.
+    assembled_mp4, total_dur = _xfade_batch(
+        chunks,
+        work_dir / "assembled.mp4",
+        transition=transition,
+        trans_dur=trans_dur,
+        edge_styles=boundary_styles,
+    )
+    total_dur = round(total_dur, 2)
 
     # 4. Mix BGM + calibrated original audio and write fast-start HD MP4
     _prog(90, "Mixing studio soundtrack & exporting HD MP4…")
@@ -594,8 +722,8 @@ def render_studio_film(
         music_path,
         out_mp4,
         total_dur=total_dur,
-        orig_gain=float(mode_cfg["orig_audio_gain"]),
-        bgm_gain=float(mode_cfg["bgm_gain"]),
+        orig_gain=_gain(director.get("original_audio_volume"), float(mode_cfg["orig_audio_gain"])),
+        bgm_gain=_gain(director.get("music_volume"), float(mode_cfg["bgm_gain"])),
     )
     _prog(100, "Film ready")
 
@@ -604,6 +732,8 @@ def render_studio_film(
         "duration_s": round(total_dur, 2),
         "width": width,
         "height": height,
+        "export_quality": export_quality,
+        "letterbox": letterbox_on,
         "shot_count": len(active_shots),
         "size_bytes": int(out_mp4.stat().st_size) if out_mp4.exists() else 0,
     }

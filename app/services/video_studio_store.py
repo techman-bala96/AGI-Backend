@@ -50,6 +50,13 @@ def create_project(payload: dict[str, Any]) -> dict[str, Any]:
         "film_mode": (payload.get("film_mode") or "highlight").strip(),
         "aspect_ratio": (payload.get("aspect_ratio") or "16:9").strip(),
         "music_id": (payload.get("music_id") or profile["default_music"]).strip(),
+        "director": {
+            "letterbox": False,
+            "grade_intensity": "cinematic",
+            "music_volume": None,
+            "original_audio_volume": None,
+            "export_quality": "720p",
+        },
         "custom_music_path": None,
         "custom_music_name": None,
         "album_id": payload.get("album_id"),

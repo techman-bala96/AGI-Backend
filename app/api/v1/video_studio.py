@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...services.music_library import studio_tracks, track_by_id
-from ...services.video_analyzer import analyze_and_plan_timeline
+from ...services.video_analyzer import analyze_and_plan_timeline, number_chapters_in_playback_order
 from ...services.video_ingest import (
     ALLOWED_AUDIO_EXTS,
     DriveAccessError,
@@ -70,6 +70,18 @@ class ShotUpdateIn(BaseModel):
     slow_mo: bool | None = None
     included: bool | None = None
     chapter_label: str | None = None
+    start_s: float | None = None
+    end_s: float | None = None
+    speed: float | None = None
+    transition: str | None = None
+
+
+class DirectorIn(BaseModel):
+    letterbox: bool | None = None
+    grade_intensity: str | None = None
+    music_volume: float | None = None
+    original_audio_volume: float | None = None
+    export_quality: str | None = None
 
 
 class TimelineUpdateIn(BaseModel):
@@ -83,7 +95,24 @@ class TimelineUpdateIn(BaseModel):
     music_id: str | None = None
     shot_order: list[str] | None = None
     shots: list[ShotUpdateIn] | None = None
+    director: DirectorIn | None = None
     rerender: bool = False
+
+
+SPEED_PRESETS = (0.5, 0.68, 1.0)
+TRANSITION_STYLES = {"dissolve", "warm_light_leak", "film_fade", "clean_cut"}
+GRADE_INTENSITIES = {"natural", "cinematic", "rich_film"}
+EXPORT_QUALITIES = {"720p", "1080p"}
+
+
+def default_director() -> dict[str, Any]:
+    return {
+        "letterbox": False,
+        "grade_intensity": "cinematic",
+        "music_volume": None,
+        "original_audio_volume": None,
+        "export_quality": "720p",
+    }
 
 
 def _public_project(proj: dict[str, Any]) -> dict[str, Any]:
@@ -124,6 +153,9 @@ def _public_project(proj: dict[str, Any]) -> dict[str, Any]:
             "chapter_number": s.get("chapter_number", "01"),
             "chapter_label": s.get("chapter_label", ""),
             "slow_mo": bool(s.get("slow_mo", False)),
+            "speed": float(s["speed"]) if s.get("speed") is not None else (0.68 if s.get("slow_mo") else 1.0),
+            "transition": s.get("transition") or None,
+            "clip_duration_s": _clip_length(proj, s),
             "included": bool(s.get("included", True)),
             "thumb_url": f"/api/v1/video-studio/projects/{pid}/clips/{s['clip_id']}/thumb",
         }
@@ -154,6 +186,7 @@ def _public_project(proj: dict[str, Any]) -> dict[str, Any]:
         "aspect_ratio": proj.get("aspect_ratio", "16:9"),
         "music_id": proj.get("music_id", "royal-strings"),
         "custom_music_name": proj.get("custom_music_name"),
+        "director": {**default_director(), **(proj.get("director") or {})},
         "album_id": proj.get("album_id"),
         "status": proj.get("status", "draft"),
         "progress": proj.get("progress", 0),
@@ -173,6 +206,13 @@ def _public_project(proj: dict[str, Any]) -> dict[str, Any]:
         "updated_at": proj.get("updated_at"),
     }
 
+
+
+def _clip_length(proj: dict[str, Any], shot: dict[str, Any]) -> float:
+    for c in proj.get("clips") or []:
+        if c["id"] == shot.get("clip_id"):
+            return float(c.get("duration_s") or 0.0)
+    return 0.0
 
 def _resolve_music_path(proj: dict[str, Any]) -> tuple[Path | None, int]:
     if proj.get("music_id") == "custom" and proj.get("custom_music_path"):
@@ -504,11 +544,14 @@ def _run_drive_import_job(project_id: str, url: str) -> None:
         save_project(proj)
     except Exception as exc:
         logger.warning("Drive import failed for %s: %s", project_id, exc)
+        current = load_project(project_id) or {}
+        # A failed import must not hide a film that is already rendered.
+        keep_ready = bool(current.get("output"))
         update_project(
             project_id,
-            status="error",
-            progress=0,
-            stage="Google Drive import failed",
+            status="ready" if keep_ready else "error",
+            progress=100 if keep_ready else 0,
+            stage="Film ready to preview & download" if keep_ready else "Google Drive import failed",
             error=str(exc),
         )
 
@@ -684,7 +727,40 @@ async def api_update_timeline(project_id: str, body: TimelineUpdateIn):
             if u.included is not None:
                 s["included"] = u.included
             if u.chapter_label is not None:
-                s["chapter_label"] = u.chapter_label.strip()
+                label = u.chapter_label.strip()
+                if label:
+                    s["chapter_label"] = label[:60]
+            clip_len = _clip_length(proj, s)
+            if u.start_s is not None or u.end_s is not None:
+                start = float(u.start_s) if u.start_s is not None else float(s["start_s"])
+                end = float(u.end_s) if u.end_s is not None else float(s["end_s"])
+                if start < 0:
+                    raise HTTPException(status_code=422, detail="Trim start cannot be negative.")
+                if clip_len and end > clip_len + 0.05:
+                    raise HTTPException(status_code=422, detail=f"Trim end cannot exceed the clip length ({clip_len:.2f}s).")
+                if end - start < 0.5:
+                    raise HTTPException(status_code=422, detail="A shot must be at least 0.5 seconds long.")
+                s["start_s"] = round(start, 2)
+                s["end_s"] = round(min(end, clip_len) if clip_len else end, 2)
+                s["duration_s"] = round(s["end_s"] - s["start_s"], 2)
+                if clip_len:
+                    s["clip_duration_s"] = clip_len
+            if u.speed is not None:
+                speed = round(float(u.speed), 2)
+                if speed not in SPEED_PRESETS:
+                    raise HTTPException(status_code=422, detail="Speed must be 0.5x, 0.68x or 1.0x.")
+                s["speed"] = speed
+                s["slow_mo"] = speed < 1.0
+            elif u.slow_mo is not None:
+                s["speed"] = 0.68 if u.slow_mo else 1.0
+            if u.transition is not None:
+                tr = u.transition.strip().lower()
+                if tr in {"", "auto", "theme"}:
+                    s["transition"] = None
+                elif tr in TRANSITION_STYLES:
+                    s["transition"] = tr
+                else:
+                    raise HTTPException(status_code=422, detail="Transition must be dissolve, warm_light_leak, film_fade or clean_cut.")
 
     if body.shot_order:
         by_id = {s["shot_id"]: s for s in shots}
@@ -692,6 +768,30 @@ async def api_update_timeline(project_id: str, body: TimelineUpdateIn):
         leftovers = [s for s in shots if s["shot_id"] not in set(body.shot_order)]
         shots = reordered + leftovers
 
+    if body.director is not None:
+        director = {**default_director(), **(proj.get("director") or {})}
+        d = body.director
+        if d.letterbox is not None:
+            director["letterbox"] = bool(d.letterbox)
+        if d.grade_intensity is not None:
+            gi = d.grade_intensity.strip().lower()
+            if gi not in GRADE_INTENSITIES:
+                raise HTTPException(status_code=422, detail="Colour grade intensity must be natural, cinematic or rich_film.")
+            director["grade_intensity"] = gi
+        if d.export_quality is not None:
+            eq = d.export_quality.strip().lower()
+            if eq not in EXPORT_QUALITIES:
+                raise HTTPException(status_code=422, detail="Export quality must be 720p or 1080p.")
+            director["export_quality"] = eq
+        for key in ("music_volume", "original_audio_volume"):
+            val = getattr(d, key)
+            if val is not None:
+                if not 0 <= float(val) <= 100:
+                    raise HTTPException(status_code=422, detail="Volume must be between 0 and 100.")
+                director[key] = round(float(val), 1)
+        proj["director"] = director
+
+    number_chapters_in_playback_order(shots)
     timeline["shots"] = shots
     proj["timeline"] = timeline
     save_project(proj)

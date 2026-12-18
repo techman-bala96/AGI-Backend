@@ -91,6 +91,26 @@ def _sample_frames_pipe(
     return frames
 
 
+def number_chapters_in_playback_order(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Number chapter lower-thirds 01, 02, 03... by the order chapters actually begin in playback.
+
+    Profile chapter numbers (e.g. "03" for THE CEREMONY) describe the story template, not the
+    film; the first chapter the viewer sees must always read "01". A chapter that begins again
+    later in the film counts as a new beginning and gets the next number.
+    """
+    prev_key: str | None = None
+    seq = 0
+    for shot in shots:
+        if not shot.get("included", True):
+            continue
+        key = str(shot.get("chapter_id") or shot.get("chapter_label") or "")
+        if key != prev_key:
+            seq += 1
+            prev_key = key
+        shot["chapter_number"] = f"{seq:02d}"
+    return shots
+
+
 def _score_single_clip(clip: dict[str, Any], mode_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Analyze one raw clip and return ranked candidate shot windows (rejecting junk)."""
     video_path = Path(clip["path"])
@@ -146,7 +166,9 @@ def _score_single_clip(clip: dict[str, Any], mode_cfg: dict[str, Any]) -> list[d
         sharp_score = min(1.0, sharpness / 140.0) if sharpness >= 18.0 else 0.0
 
         # Stability score: reward gentle smooth motion (2..18), penalize violent shake (>34 or high jitter)
-        if motion > 38.0 or jitter > 18.0:
+        # Samples are ~0.67s apart, so ordinary movement or a cut inside the clip already
+        # produces large frame differences; only sustained erratic change marks real shake.
+        if jitter > 45.0:
             stab_score = 0.1
         elif motion < 0.8:
             stab_score = 0.45  # static/idle
@@ -347,6 +369,8 @@ def analyze_and_plan_timeline(
         )
         shot["end_s"] = round(shot["start_s"] + min(max_avail, snapped), 2)
         shot["duration_s"] = round(shot["end_s"] - shot["start_s"], 2)
+
+    number_chapters_in_playback_order(selected)
 
     # Automatically enable smooth slow-mo on top emotional hero shots (faces present or highest score)
     slow_mo_budget = min(int(mode_cfg["slow_mo_slots"]), max(1, len(selected) // 2))

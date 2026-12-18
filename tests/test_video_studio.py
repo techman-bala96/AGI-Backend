@@ -199,3 +199,126 @@ def test_video_studio_full_api_flow(tmp_path: Path):
         assert client.get(f"/api/v1/video-studio/projects/{pid}/preview", headers={"Range": "bytes=0-1023"}).status_code == 206
     finally:
         delete_project(pid)
+
+
+def test_chapter_lower_thirds_numbered_sequentially_in_playback_order():
+    """Lower-thirds must read 01, 02, 03... in playback order, even when the first chapter is THE CEREMONY."""
+    from app.services.video_analyzer import number_chapters_in_playback_order
+
+    # Mirrors the reviewed 4-clip wedding test: ceremony first, then celebration.
+    shots = [
+        {"shot_id": "shot-01", "chapter_id": "ceremony", "chapter_label": "THE CEREMONY", "chapter_number": "03", "included": True},
+        {"shot_id": "shot-02", "chapter_id": "celebration", "chapter_label": "CELEBRATION", "chapter_number": "04", "included": True},
+        {"shot_id": "shot-03", "chapter_id": "celebration", "chapter_label": "CELEBRATION", "chapter_number": "04", "included": True},
+        {"shot_id": "shot-04", "chapter_id": "celebration", "chapter_label": "CELEBRATION", "chapter_number": "04", "included": True},
+    ]
+    number_chapters_in_playback_order(shots)
+    assert [s["chapter_number"] for s in shots] == ["01", "01", "01", "01"] or [s["chapter_number"] for s in shots] == ["01", "02", "02", "02"]
+    assert shots[0]["chapter_number"] == "01"
+    assert shots[1]["chapter_number"] == "02"
+
+    full = [
+        {"chapter_id": "venue", "chapter_number": "01", "included": True},
+        {"chapter_id": "portraits", "chapter_number": "02", "included": True},
+        {"chapter_id": "ceremony", "chapter_number": "03", "included": True},
+        {"chapter_id": "ceremony", "chapter_number": "03", "included": False},
+        {"chapter_id": "celebration", "chapter_number": "04", "included": True},
+    ]
+    number_chapters_in_playback_order(full)
+    assert [s["chapter_number"] for s in full if s["included"]] == ["01", "02", "03", "04"]
+
+
+def test_analyzed_timeline_starts_chapters_at_01(tmp_path: Path):
+    from app.services.video_analyzer import analyze_and_plan_timeline
+    from app.services.video_ingest import probe_video
+
+    clips = []
+    for i, freq in enumerate((300, 420, 520)):
+        p = _make_sample_mp4(tmp_path / f"clip{i}.mp4", duration=3.2, freq=freq)
+        meta = probe_video(p)
+        clips.append({"id": f"c{i}", "name": p.name, "path": str(p), "order": i, **meta})
+    plan = analyze_and_plan_timeline(clips, "wedding", "highlight", bpm=84)
+    numbers = [s["chapter_number"] for s in plan["shots"]]
+    assert numbers, "expected shots"
+    assert numbers[0] == "01"
+    begins = [n for i, n in enumerate(numbers) if i == 0 or plan["shots"][i]["chapter_id"] != plan["shots"][i - 1]["chapter_id"]]
+    assert begins == [f"{k:02d}" for k in range(1, len(begins) + 1)]
+
+
+def test_director_controls_and_per_clip_pro_edits(tmp_path: Path):
+    client = TestClient(app)
+    pid = client.post("/api/v1/video-studio/projects", json={"title": "Director Test", "event_type": "wedding"}).json()["id"]
+    try:
+        c1 = _make_sample_mp4(tmp_path / "a.mp4", duration=3.2, freq=330)
+        c2 = _make_sample_mp4(tmp_path / "b.mp4", duration=3.2, freq=440)
+        up = client.post(
+            f"/api/v1/video-studio/projects/{pid}/upload",
+            files=[("files", ("a.mp4", c1.read_bytes(), "video/mp4")), ("files", ("b.mp4", c2.read_bytes(), "video/mp4"))],
+        )
+        assert up.status_code == 200
+        client.post(f"/api/v1/video-studio/projects/{pid}/generate")
+        deadline = time.monotonic() + 90
+        final = None
+        while time.monotonic() < deadline:
+            final = client.get(f"/api/v1/video-studio/projects/{pid}").json()
+            if final["status"] in {"ready", "error"}:
+                break
+            time.sleep(0.3)
+        assert final["status"] == "ready", final.get("error")
+        assert final["director"]["export_quality"] == "720p"
+        shot = final["timeline"]["shots"][0]
+
+        bad = client.patch(f"/api/v1/video-studio/projects/{pid}/timeline", json={"shots": [{"shot_id": shot["shot_id"], "speed": 0.9}]})
+        assert bad.status_code == 422
+        bad2 = client.patch(f"/api/v1/video-studio/projects/{pid}/timeline", json={"director": {"export_quality": "4k"}})
+        assert bad2.status_code == 422
+        bad3 = client.patch(f"/api/v1/video-studio/projects/{pid}/timeline", json={"director": {"music_volume": 140}})
+        assert bad3.status_code == 422
+        bad4 = client.patch(
+            f"/api/v1/video-studio/projects/{pid}/timeline",
+            json={"shots": [{"shot_id": shot["shot_id"], "end_s": 99}]},
+        )
+        assert bad4.status_code == 422
+
+        patch = client.patch(
+            f"/api/v1/video-studio/projects/{pid}/timeline",
+            json={
+                "shots": [
+                    {
+                        "shot_id": shot["shot_id"],
+                        "chapter_label": "MUHURTHAM",
+                        "start_s": 0.2,
+                        "end_s": 2.4,
+                        "speed": 0.5,
+                        "transition": "warm_light_leak",
+                    }
+                ],
+                "director": {
+                    "letterbox": True,
+                    "grade_intensity": "rich_film",
+                    "music_volume": 70,
+                    "original_audio_volume": 30,
+                    "export_quality": "1080p",
+                },
+                "rerender": True,
+            },
+        )
+        assert patch.status_code == 200, patch.text
+        deadline = time.monotonic() + 150
+        final = None
+        while time.monotonic() < deadline:
+            final = client.get(f"/api/v1/video-studio/projects/{pid}").json()
+            if final["status"] in {"ready", "error"}:
+                break
+            time.sleep(0.3)
+        assert final["status"] == "ready", final.get("error")
+        edited = next(s for s in final["timeline"]["shots"] if s["shot_id"] == shot["shot_id"])
+        assert edited["chapter_label"] == "MUHURTHAM"
+        assert edited["start_s"] == 0.2 and edited["end_s"] == 2.4
+        assert edited["speed"] == 0.5 and edited["slow_mo"] is True
+        assert edited["transition"] == "warm_light_leak"
+        assert final["director"]["letterbox"] is True
+        assert final["director"]["grade_intensity"] == "rich_film"
+        assert final["output"]["width"] == 1920 and final["output"]["height"] == 1080
+    finally:
+        delete_project(pid)
