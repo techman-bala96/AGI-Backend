@@ -1,0 +1,154 @@
+{
+ "1-01": [
+  "Rectangle 1",
+  "placing: friends group (wide) | rule: frd(4-6) | edit: natural"
+ ],
+ "1-02": [
+  "Layer 1",
+  "placing: couple (full frame) | rule: bride+groom(2) | edit: natural"
+ ],
+ "2-01": [
+  "Layer 1",
+  "placing: friends group (wide) | rule: frd(4-6) | edit: natural"
+ ],
+ "2-02": [
+  "Layer 5",
+  "placing: groom solo (full body) | rule: groom(1) | edit: natural"
+ ],
+ "2-03": [
+  "Rectangle 1",
+  "placing: kanya ritual (bride with elders) | rule: bride+fam(3) | edit: natural"
+ ],
+ "2-04": [
+  "Rectangle 1 copy",
+  "placing: couple (wide) | rule: bride+groom(2) | edit: natural"
+ ],
+ "2-05": [
+  "Rectangle 1 copy 2",
+  "placing: couple (wide) | rule: bride+groom(2) | edit: natural"
+ ],
+ "2-06": [
+  "Layer 6",
+  "placing: groom solo (upper body) | rule: groom(1) | edit: natural"
+ ],
+ "2-07": [
+  "Rectangle 2",
+  "placing: bride solo (close-up) | rule: bride(1) | edit: natural"
+ ],
+ "3-01": [
+  "Rectangle 4",
+  "placing: couple (wide) | rule: bride+groom(2) | edit: natural"
+ ],
+ "3-02": [
+  "Rectangle 5",
+  "placing: thaali ritual (close) | rule: bride+groom(2) | edit: natural"
+ ],
+ "3-03": [
+  "Rectangle 5 copy",
+  "placing: thaali ritual (close) | rule: bride+groom(2) | edit: natural"
+ ],
+ "3-04": [
+  "Rectangle 5 copy 2",
+  "placing: saptapadi ritual (wide) | rule: bride+groom(3-5) | edit: natural"
+ ],
+ "3-05": [
+  "Rectangle 5 copy 2",
+  "placing: couple ritual with fire (wide) | rule: bride+groom(2) | edit: natural"
+ ],
+ "3-06": [
+  "Rectangle 4 copy",
+  "placing: friends group (wide) | rule: frd(4-6) | edit: natural"
+ ],
+ "3-07": [
+  "Rectangle 6",
+  "placing: groom solo (upper body) | rule: groom(1) | edit: natural"
+ ],
+ "3-08": [
+  "Rectangle 5 copy 3",
+  "placing: kanya ritual (bride with elders) | rule: bride+fam(3) | edit: natural"
+ ],
+ "3-09": [
+  "Rectangle 5 copy 3",
+  "placing: couple (wide) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-01": [
+  "Rectangle 4",
+  "placing: fire ritual, groom with priest (wide) | rule: groom+priest(2) | edit: natural"
+ ],
+ "4-02": [
+  "Rectangle 1",
+  "placing: family group (wide) | rule: fam(5-7) | edit: natural"
+ ],
+ "4-03": [
+  "Rectangle 2",
+  "placing: thaali ritual (close) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-04": [
+  "Rectangle 2 copy 3",
+  "placing: venue / building (wide) | rule: none | edit: natural"
+ ],
+ "4-05": [
+  "Rectangle 1",
+  "placing: friends group (wide) | rule: frd(4-6) | edit: natural"
+ ],
+ "4-06": [
+  "Rectangle 2 copy 7",
+  "placing: thaali ritual (close) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-07": [
+  "Rectangle 3",
+  "placing: venue / building (wide) | rule: none | edit: natural"
+ ],
+ "4-08": [
+  "Rectangle 1 copy 3 #9",
+  "placing: couple (wide pill) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-09": [
+  "Rectangle 1 copy 3 #10",
+  "placing: couple at fire (wide pill) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-10": [
+  "Rectangle 1 copy 3 #11",
+  "placing: mandap / decor (wide pill) | rule: none | edit: natural"
+ ],
+ "4-11": [
+  "Rectangle 1 copy 3 #12",
+  "placing: couple walking (wide pill) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-12": [
+  "Rectangle 1 copy 3 #1",
+  "placing: couple (wide pill) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-13": [
+  "Rectangle 1 copy 3 #2",
+  "placing: couple (wide pill) | rule: bride+groom(2) | edit: natural"
+ ],
+ "4-14": [
+  "Rectangle 1 copy 3 #3",
+  "placing: family group (wide pill) | rule: fam(6-8) | edit: natural"
+ ],
+ "4-15": [
+  "Rectangle 1 copy 3 #4",
+  "placing: mandap / decor (wide pill) | rule: none | edit: natural"
+ ],
+ "5-01": [
+  "Rectangle 2",
+  "placing: couple (full frame) | rule: bride+groom(2) | edit: natural"
+ ],
+ "5-02": [
+  "Rectangle 1",
+  "placing: groom solo (upper body) | rule: groom(1) | edit: natural"
+ ],
+ "5-03": [
+  "Rectangle 1 copy 6",
+  "placing: venue / building (wide) | rule: none | edit: natural"
+ ],
+ "5-04": [
+  "Rectangle 1 copy 5",
+  "placing: friends group (wide) | rule: frd(4-6) | edit: natural"
+ ],
+ "5-05": [
+  "Rectangle 1 copy 4",
+  "placing: couple ritual with fire (wide) | rule: bride+groom(2) | edit: natural"
+ ]
+}

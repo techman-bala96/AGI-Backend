@@ -33,6 +33,43 @@ class PhotoIn:
     eyes_closed: bool = False
     chapter: str = ""
     taken_at: str = ""
+    # Layer-info fill: series from the photo (e.g. thaali, couple) and words from its name.
+    series: str = ""
+    words: set[str] = field(default_factory=set)
+    # A near-duplicate upload offered only because there are fewer distinct photos
+    # than holes. It costs more than any distinct photo and is flagged when used.
+    spare: bool = False
+    # Same picture as other uploads (near-duplicate group). One sheet never shows a
+    # picture twice, so two photos of one group are kept on different sheets.
+    group: str = ""
+
+
+# Extra cost of a spare (near-duplicate) frame: a distinct photo always wins when one fits.
+SPARE_PENALTY = 25.0
+SPARE_NOTE = (
+    "Second frame of a similar photo: there are fewer distinct photos than holes, "
+    "so another uploaded copy fills this hole. Swap it in the editor if you prefer."
+)
+
+
+def offer_spare_frames(slots: list["SlotIn"], photos: list[PhotoIn], rejected: set[str]) -> list[PhotoIn]:
+    """When distinct photos run out, offer the set-aside near-duplicate uploads as spares.
+
+    The golden shoot repeats 19 pictures across its 38 holes. Setting every
+    near-duplicate aside left half the album empty. Rejected (unreadable,
+    blurred, unsupported) files are never offered, and each upload is still
+    used at most once.
+    """
+    from dataclasses import replace
+
+    distinct = [p for p in photos if not p.culled and not p.corrupt]
+    required = [s for s in slots if not s.optional]
+    if len(distinct) >= len(required):
+        return photos
+    return [
+        replace(p, culled=False, spare=True) if (p.culled and not p.corrupt and p.id not in rejected) else p
+        for p in photos
+    ]
 
 
 @dataclass
@@ -60,6 +97,17 @@ class SlotIn:
     compound_group: str = ""
     compound_fill: str = ""
     compound_op: str = "add"
+    # Set from the slot layer info (placing | rule | edit), see layer_info_fill.
+    series: str = ""
+    placing: str = ""
+    placing_words: set[str] = field(default_factory=set)
+    edit: str = ""
+    # Framing from placing as a band of (largest face height / photo height), e.g. full body.
+    framing: tuple[float, float] | None = None
+    unchecked_roles: list[str] = field(default_factory=list)
+    allow_uncovered: bool = False
+    # The album sheet (spread) this slot is on.
+    sheet: str = ""
 
 
 @dataclass
@@ -183,8 +231,196 @@ def slot_kind(slot: SlotIn) -> str:
     return "group"
 
 
+
+def cover_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+    mask_points: list | None = None,
+    parts: list | None = None,
+) -> tuple[float, float, float, float] | None:
+    """A loose crop like the golden output: the largest crop with the slot aspect (cover),
+    placed so every face sits inside with headroom, shrunk only when a head would fall
+    outside the slot's visible shape. None when no such crop keeps the people in view."""
+    from .slot_mask import people_inside_mask
+
+    if width <= 0 or height <= 0 or aspect <= 0:
+        return None
+    if width / height > aspect:
+        full_w, full_h = height * aspect, float(height)
+    else:
+        full_w, full_h = float(width), width / aspect
+    if not faces:
+        return ((width - full_w) / 2, (height - full_h) / 2, full_w, full_h)
+    x0 = min(f[0] for f in faces)
+    y0 = min(f[1] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    head = max(f[3] for f in faces)
+    polygon = mask_points if mask_points and len(mask_points) >= 3 else None
+    for scale in (1.0, 0.94, 0.88, 0.8, 0.72):
+        cw, ch = full_w * scale, full_h * scale
+        cx = (x0 + x1) / 2
+        mid = min(max(0.0, cx - cw / 2), width - cw)
+        # Centred on the people first, then slid sideways so a head can move out from
+        # under a photo or frame drawn above this slot (the golden layouts do this).
+        xs = sorted({round(mid, 3)} | {round((width - cw) * i / 8, 3) for i in range(9)}, key=lambda v: abs(v - mid))
+        for cy in (y0 - 0.6 * head - 0.12 * ch + ch / 2, (y0 + y1) / 2):
+            y = min(max(0.0, cy - ch / 2), height - ch)
+            for x in xs:
+                if x > x0 + 0.5 or y > max(0.0, y0 - 0.25 * head) + 0.5 or x + cw < x1 - 0.5 or y + ch < y1 - 0.5:
+                    continue
+                if (polygon or parts) and people_inside_mask(faces, width, height, (x, y, cw, ch), polygon or [[0, 0], [1, 0], [1, 1], [0, 1]], parts=parts) is not None:
+                    continue
+                return (x, y, cw, ch)
+    return None
+
+def least_bad_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+) -> tuple[float, float, float, float]:
+    """Always a crop: the largest crop with the slot aspect (cover, never stretched).
+
+    Used when no crop keeps every person whole. Heads win over bodies: the crop is
+    centred on the faces across and keeps the top of the highest head with a little
+    headroom, so a wide strip cuts at the chest, never through a face.
+    """
+    width, height = max(1, int(width)), max(1, int(height))
+    aspect = aspect if aspect > 0 else width / height
+    if width / height > aspect:
+        cw, ch = height * aspect, float(height)
+    else:
+        cw, ch = float(width), width / aspect
+    if not faces:
+        return ((width - cw) / 2, (height - ch) / 2, cw, ch)
+    x0 = min(f[0] for f in faces)
+    y0 = min(f[1] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    head = max(f[3] for f in faces)
+    x = min(max(0.0, (x0 + x1) / 2 - cw / 2), width - cw)
+    top = y0 - 0.45 * head
+    # Keep the faces' middle in view when the strip is tall enough for all of them.
+    if y1 - top <= ch:
+        y = top - max(0.0, (ch - (y1 - top)) * 0.25)
+    else:
+        y = top
+    y = min(max(0.0, y), height - ch)
+    return (x, y, cw, ch)
+
+
+def fill_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+    mask: dict | None = None,
+) -> tuple[float, float, float, float]:
+    """The crop the fill stores for a photo in a slot, in photo pixels (x, y, w, h).
+
+    Loose cover first (golden look), then the widest mask-safe crop, then the tight
+    crop around the people, and last the least-bad cover crop. Always returns a crop.
+    """
+    mask = mask if isinstance(mask, dict) else {}
+    points = mask.get("points") if isinstance(mask.get("points"), list) else None
+    parts = mask.get("parts") if isinstance(mask.get("parts"), list) else None
+    w, h = max(1, int(width)), max(1, int(height))
+    crop = cover_crop(w, h, faces, aspect, points, parts)
+    if crop is None and (points or parts) and faces:
+        crop = mask_safe_crop(w, h, faces, aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
+    if crop is None and faces:
+        box = protected_box(w, h, faces)
+        crop = crop_containing(w, h, box, aspect) if box else None
+    if crop is None:
+        crop = least_bad_crop(w, h, faces, aspect)
+    return crop
+
+
+def crop_zoom(width: int, height: int, crop: tuple[float, float, float, float], aspect: float) -> float:
+    """How much of the full cover crop the stored crop keeps across (1.0 = full cover)."""
+    w, h = max(1, int(width)), max(1, int(height))
+    full_w = h * aspect if w / h > aspect else float(w)
+    return max(0.0, min(1.0, crop[2] / max(1.0, full_w)))
+
+
+def spread_repeats(
+    slots: list[SlotIn],
+    photos: list[PhotoIn],
+    cost: list[list[float]],
+    chosen: dict[int, int],
+    empty_col: int,
+) -> dict[int, int]:
+    """No picture twice on one sheet.
+
+    Near-duplicate uploads of one picture (spare frames) may fill holes on other
+    sheets. When the assignment puts two of them on the same sheet, the cheaper
+    exchange with another sheet (or an unused photo) moves one away.
+    """
+    blocked = 400.0
+    chosen = dict(chosen)
+
+    def group(pi: int) -> str:
+        p = photos[pi]
+        return p.group or p.id
+
+    def sheet_groups(sheet: str, skip: int) -> set[str]:
+        return {
+            group(pi)
+            for si, pi in chosen.items()
+            if si != skip and pi != empty_col and pi < len(photos) and slots[si].sheet == sheet
+        }
+
+    for _ in range(4 * max(1, len(slots))):
+        conflict = None
+        seen: dict[tuple[str, str], int] = {}
+        for si in sorted(chosen):
+            pi = chosen[si]
+            if pi == empty_col or pi >= len(photos) or not slots[si].sheet:
+                continue
+            key = (slots[si].sheet, group(pi))
+            if key in seen:
+                other = seen[key]
+                # Move the dearer of the two (spare frames cost more).
+                conflict = si if cost[si][pi] >= cost[other][chosen[other]] else other
+                break
+            seen[key] = si
+        if conflict is None:
+            break
+        si = conflict
+        pi = chosen[si]
+        here = slots[si].sheet
+        best: tuple[float, int, int | None] | None = None
+        used = {p for p in chosen.values()}
+        for qi in range(len(photos)):
+            if qi in used or cost[si][qi] >= blocked or group(qi) in sheet_groups(here, si):
+                continue
+            delta = cost[si][qi] - cost[si][pi]
+            if best is None or delta < best[0]:
+                best = (delta, qi, None)
+        for sk, pk in chosen.items():
+            if sk == si or pk == empty_col or pk >= len(photos) or slots[sk].sheet == here:
+                continue
+            if cost[si][pk] >= blocked or cost[sk][pi] >= blocked:
+                continue
+            if group(pk) in sheet_groups(here, si) or group(pi) in sheet_groups(slots[sk].sheet, sk):
+                continue
+            delta = cost[si][pk] + cost[sk][pi] - cost[si][pi] - cost[sk][pk]
+            if best is None or delta < best[0]:
+                best = (delta, pk, sk)
+        if best is None:
+            break
+        _delta, qi, sk = best
+        if sk is not None:
+            chosen[sk] = pi
+        chosen[si] = qi
+    return chosen
+
+
 def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, float, float]], aspect: float, mask_points: list, parts: list | None = None):
-    """Grow the crop until every head and hand sits inside the mask, or give up."""
+    """The widest crop (up to full cover) that keeps every head and hand inside the mask, or None."""
     from .slot_mask import people_inside_mask
 
     if not faces:
@@ -204,15 +440,23 @@ def mask_safe_crop(width: int, height: int, faces: list[tuple[float, float, floa
     step = w
     while step <= max_w + 1:
         scales.append(step / w)
-        step *= 1.2
+        step *= 1.07
     if not scales or abs(scales[-1] * w - max_w) > 1:
         scales.append(max_w / w)
-    for scale in scales:
-        nw, nh = w * scale, h * scale
-        nx = min(max(0.0, cx - nw / 2), width - nw)
-        ny = min(max(0.0, cy - nh / 2), height - nh)
-        if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points, parts=parts) is None:
-            return (nx, ny, nw, nh)
+    # Loosest first, like the golden output: the widest crop that still keeps every
+    # head and hand inside the mask, not the tightest one around the faces.
+    # At each size, slide the crop (nearest to the people first) so heads move out
+    # from under a frame or another photo drawn above this slot.
+    for scale in sorted(scales, reverse=True):
+        nw, nh = min(w * scale, float(width)), min(h * scale, float(height))
+        mid_x = min(max(0.0, cx - nw / 2), width - nw)
+        mid_y = min(max(0.0, cy - nh / 2), height - nh)
+        xs = sorted({round(mid_x, 3)} | {round((width - nw) * i / 8, 3) for i in range(9)}, key=lambda v: abs(v - mid_x))
+        ys = sorted({round(mid_y, 3)} | {round((height - nh) * i / 4, 3) for i in range(5)}, key=lambda v: abs(v - mid_y))
+        tries = sorted(((nx, ny) for nx in xs for ny in ys), key=lambda t: abs(t[0] - mid_x) + abs(t[1] - mid_y))
+        for nx, ny in tries:
+            if people_inside_mask(faces, width, height, (nx, ny, nw, nh), mask_points, parts=parts) is None:
+                return (nx, ny, nw, nh)
     return None
 
 
@@ -270,32 +514,52 @@ def image_gate(slot: SlotIn, photo: PhotoIn) -> str | None:
     return None
 
 
-def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
-    """Return score, match kind, missing names. None when the photo cannot be used here."""
-    rejected = image_gate(slot, photo)
+LEAST_BAD_PENALTY = 150.0
+LEAST_BAD_REASONS = {
+    "a face is already cut by the photo edge",
+    "the slot crop would cut a head",
+    "a head or hand falls outside the visible mask",
+    "a face sits on the seam between joined slots",
+    "a face sits on the fold",
+}
+
+
+def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str, list[str]] | None:
+    """Return score, match kind, missing names. None when the photo cannot be used here.
+
+    gate=False skips the image gate (used only for a least-bad fill of a layer-info slot).
+    """
+    rejected = image_gate(slot, photo) if gate else ("unusable file" if photo.culled or photo.corrupt else None)
     if rejected:
         return None
     required = set(slot.required)
     present = set(photo.people)
+    # A slot whose rule asks for people never takes a photo with nobody in it.
+    if slot.min_count >= 1 and slot.shot_type != "detail" and not present and not photo.face_boxes and not photo.unregistered_faces:
+        return None
     missing_ids = sorted(required - present)
     covered = required & present
     # A photo that contains none of this hole's required people is the wrong role.
     # Leave the hole empty rather than drop the groom into his mother's frame.
-    if required and not covered:
+    if required and not covered and not slot.allow_uncovered:
         return None
     extras = present - required
-    kind = "partial"
-    if not required:
-        kind = "exact" if slot.min_count <= (len(present) or photo.unregistered_faces or 1) <= slot.max_count else "partial"
-    elif not missing_ids and not extras:
-        kind = "exact"
-    # Ambiguous twin: do not call it exact.
-    if covered & photo.ambiguous:
-        kind = "partial"
     count = len(present) + photo.unregistered_faces
     if count == 0 and photo.face_boxes:
         count = len(photo.face_boxes)
     count_ok = slot.min_count <= count <= max(slot.max_count, len(required) or slot.max_count)
+    # A group hole (room for more people than it names) may show other registered
+    # people too, e.g. the bride in a family group, as long as the head count fits.
+    group_extras_ok = bool(extras) and slot.max_count > len(required) and count_ok
+    kind = "partial"
+    if not required:
+        # Every head counts: named people plus faces the recognizer could not name.
+        kind = "exact" if slot.min_count <= (count or 1) <= slot.max_count else "partial"
+    elif not missing_ids and (not extras or group_extras_ok):
+        kind = "exact"
+    # Ambiguous twin: do not call it exact.
+    if covered & photo.ambiguous:
+        kind = "partial"
     if required and not missing_ids and not count_ok and len(required) <= slot.max_count:
         kind = "partial"
     score = 0.0
@@ -320,6 +584,20 @@ def _score(slot: SlotIn, photo: PhotoIn) -> tuple[float, str, list[str]] | None:
         score -= 30
     if slot.chapter and photo.chapter:
         score += 220 if slot.chapter == photo.chapter else -90
+    # Layer info placing: same series wins, so one series stays in neighbouring slots.
+    if slot.series and photo.series:
+        score += 220 if slot.series == photo.series else -90
+    if slot.placing_words and photo.words:
+        score += 15 * len(slot.placing_words & photo.words)
+    if slot.framing and photo.face_boxes:
+        frac = max(h for _x, _y, _w, h in photo.face_boxes) / max(1, photo.height)
+        if slot.framing[0] <= frac <= slot.framing[1]:
+            score += 40
+    if photo.face_boxes and photo.width > 1 and photo.height > 1:
+        # Framing like the golden output: a loose crop that shows the whole photo
+        # wins over a tight zoom on one face (which cuts hair and looks pixelated).
+        zoom = crop_zoom(photo.width, photo.height, fill_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, slot.mask), slot.aspect)
+        score += 60 * zoom - (90 if zoom < 0.5 else 0)
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:
@@ -350,8 +628,11 @@ def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
         return []
     n, m = len(cost), len(cost[0])
     size = max(n, m)
-    inf = 1e12
-    a = [[inf] * size for _ in range(size)]
+    # Padding cells cost 0 (a uniform pad does not change the optimum). A large pad
+    # value overflowed the "inf" sentinel once potentials went negative, so the last
+    # padded row could undo an earlier optimal match.
+    inf = float("inf")
+    a = [[0.0] * size for _ in range(size)]
     for i in range(n):
         for j in range(m):
             a[i][j] = cost[i][j]
@@ -396,7 +677,7 @@ def hungarian_min(cost: list[list[float]]) -> list[tuple[int, int]]:
                 break
     pairs = []
     for j in range(1, size + 1):
-        if p[j] and p[j] <= n and j <= m and a[p[j] - 1][j - 1] < inf / 2:
+        if p[j] and p[j] <= n and j <= m:
             pairs.append((p[j] - 1, j - 1))
     return pairs
 
@@ -470,23 +751,37 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
     empty_col = len(usable)
     cost: list[list[float]] = []
     detail: list[list[tuple[float, str, list[str]] | None]] = []
-    for slot in slots:
+    least_bad: dict[tuple[int, int], str] = {}
+    for slot_i, slot in enumerate(slots):
         row_cost = []
         row_detail = []
         for photo in usable:
             scored = _score(slot, photo)
+            if scored is None and slot.allow_uncovered and not slot.optional:
+                # No empty slots: when only the crop would cut a head (or fall outside the
+                # mask), the photo may still be the least-bad fill. Shape and shot rules stay hard.
+                reason = image_gate(slot, photo) or ""
+                # A place/decor slot may take a photo with people in it when nothing tells the
+                # app what the photo shows (no registered place or object, no analysis label).
+                unknown_place = reason == "detail slot cannot take a people photo" and not photo.series
+                soft = _score(slot, photo, gate=False) if (reason in LEAST_BAD_REASONS or unknown_place) else None
+                if soft is not None:
+                    least_bad[(slot_i, len(row_detail))] = reason
+                    scored = (soft[0] - LEAST_BAD_PENALTY, "partial", soft[2])
             row_detail.append(scored)
             if scored is None:
                 row_cost.append(400.0)
             else:
-                row_cost.append(-scored[0])
+                row_cost.append(-scored[0] + (SPARE_PENALTY if photo.spare else 0.0))
         # Leaving a required hole empty is worse than a weak positive score.
         # Leaving an optional hole empty beats a weak fill.
-        row_cost.append(-5.0 if slot.optional else 50.0)
+        # A layer-info slot takes any usable photo before it stays empty (no empty slots).
+        row_cost.append(-5.0 if slot.optional else (300.0 if slot.allow_uncovered else 50.0))
         row_detail.append(None)
         cost.append(row_cost)
         detail.append(row_detail)
     chosen = {slot_i: photo_i for slot_i, photo_i in hungarian_min(cost)} if cost else {}
+    chosen = spread_repeats(slots, usable, cost, chosen, empty_col)
     used: set[int] = set()
     placements: list[Placement] = []
     for i, slot in enumerate(slots):
@@ -532,6 +827,14 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
             bits.append("A face in this photo is too small to identify.")
         if slot.look not in ("", "both") and photo.look not in (slot.look, "both", ""):
             bits.append(f"Look mismatch: hole wants {slot.look}, photo is {photo.look}.")
+        if (i, photo_i) in least_bad:
+            bits.append("Least-bad fill: " + (least_bad[(i, photo_i)] or "the photo does not pass the fill checks") + ".")
+            kind = "partial"
+        if photo.spare:
+            bits.append(SPARE_NOTE)
+            kind = "partial"
+        if slot.unchecked_roles:
+            bits.append("Not checked: " + ", ".join(slot.unchecked_roles) + " (nobody registered for this role); face count only.")
         if not bits and kind == "exact":
             bits.append("")
         placements.append(Placement(slot.id, photo.id, kind, missing, " ".join(b for b in bits if b).strip(), score))

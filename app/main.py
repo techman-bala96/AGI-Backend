@@ -29,6 +29,7 @@ from .api.v1 import (
     studio_uploads,
     template_sets,
     templates,
+    video_studio,
 )
 from .core.config import settings
 from .core.guard import guard
@@ -166,6 +167,7 @@ app.include_router(albums.router, prefix=f"{settings.API_V1_STR}/albums", tags=[
 app.include_router(edits.router, prefix=f"{settings.API_V1_STR}/albums", tags=["edits"])
 app.include_router(studio_uploads.router, prefix=settings.API_V1_STR, tags=["uploads"])
 app.include_router(film_bridge.router, prefix=settings.API_V1_STR, tags=["film"])
+app.include_router(video_studio.router, prefix=f"{settings.API_V1_STR}/video-studio", tags=["video-studio"])
 app.include_router(render.router, prefix=f"{settings.API_V1_STR}/render", tags=["render"])
 app.include_router(event_types.router, prefix=f"{settings.API_V1_STR}/event-types", tags=["event-types"])
 app.include_router(templates.router, prefix=f"{settings.API_V1_STR}/templates", tags=["templates"])
@@ -189,7 +191,7 @@ app.mount(f"{settings.API_V1_STR}/catalog/previews", StaticFiles(directory=_driv
 
 @app.get("/")
 async def root():
-    return {"message": "Album Generation Intelligence"}
+    return {"message": "Album Intelligence"}
 
 
 @app.get("/health")

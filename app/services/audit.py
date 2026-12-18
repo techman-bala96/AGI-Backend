@@ -84,7 +84,7 @@ async def raise_alert(kind: str, message: str, *, email: str | None = None, ip: 
             db.add(alert)
             await db.commit()
             await db.refresh(alert)
-            status = await asyncio.to_thread(_deliver, f"[Album Generation Intelligence] {kind}", f"{message}\n\n{json.dumps(detail or {}, default=str, indent=2)}")
+            status = await asyncio.to_thread(_deliver, f"[Album Intelligence] {kind}", f"{message}\n\n{json.dumps(detail or {}, default=str, indent=2)}")
             alert.notified = status[:250]
             await db.commit()
     except Exception as exc:

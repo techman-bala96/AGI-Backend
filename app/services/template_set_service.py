@@ -1,6 +1,7 @@
 """Create, publish, and read admin template sets."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -17,12 +18,14 @@ from .admin_quality_gate import structural_problems
 from .ingest_messages import explain_failure
 from .psd_ingest import ingest_psd, write_bytes
 from .spread_preview import render_spread_preview
-from .template_set_catalog import CategoryError, parse_category
+from .template_set_catalog import CategoryError, normalize_categories, parse_category
 
 STORAGE_ROOT = Path(__file__).resolve().parents[2] / "storage" / "template-sets"
 
 
-def frames_from_blueprint(blueprint: dict) -> list[dict]:
+def frames_from_blueprint(blueprint: dict, masks: dict | None = None) -> list[dict]:
+    """Album frames for a blueprint. masks: slot_name -> visible-shape mask (slot_shape.slot_masks)."""
+    masks = masks or {}
     canvas = blueprint.get("canvas") or {}
     width = float(canvas.get("width") or 1)
     height = float(canvas.get("height") or 1)
@@ -33,6 +36,9 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
         from .slot_rules import effective_brief
 
         brief = effective_brief(slot, blueprint)
+        from .slot_rules import layer_info_view
+
+        layer_info = layer_info_view(slot, blueprint, blueprint.get("event_type"))["effective"]
         frames.append(
             {
                 "slot_id": slot.get("slot_name") or f"slot_{index}",
@@ -53,8 +59,10 @@ def frames_from_blueprint(blueprint: dict) -> list[dict]:
                     "chapter": brief.get("chapter"),
                     "shot_type": brief.get("shot_type"),
                     "mask_type": slot.get("mask_type"),
+                    **({"mask": masks[slot.get("slot_name")]} if slot.get("slot_name") in masks else {}),
                     "treatment": brief.get("treatment") or [],
                     "source": "admin_template_set",
+                    "layer_info": layer_info if layer_info.get("has_info") else None,
                 },
             }
         )
@@ -127,6 +135,10 @@ class TemplateSetService:
         size: str,
         payloads: list[tuple[str, bytes]],
         user_id: int | None,
+        categories: list[str] | str | None = None,
+        visibility: str = "global",
+        design: dict | None = None,
+        auto_ready: bool = False,
     ) -> TemplateSetCreateResult:
         try:
             category = parse_category(event=event, look=look, orientation=orientation, size=size)
@@ -134,13 +146,18 @@ class TemplateSetService:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not name.strip():
             raise HTTPException(status_code=400, detail="name is required")
-        files = psd_members(payloads)
+        files = psd_members(payloads) if payloads else []
+        if not files and not design:
+            raise HTTPException(status_code=400, detail="Add at least one PSD or a design")
         row = TemplateSet(
             name=name.strip(),
             event_slug=category["event"],
             look=category["look"],
             orientation=category["orientation"],
             sheet_size=category["size"],
+            categories=normalize_categories(categories),
+            visibility="private" if visibility == "private" else "global",
+            owner_user_id=user_id,
             version=1,
             status="draft",
             created_by=user_id,
@@ -148,7 +165,14 @@ class TemplateSetService:
         await self._sets.add(row)
         await self._sets.flush()
         await self._store_files(row, files, category, start=0)
+        if design:
+            await self._store_design(row, design, category, start=len(files))
         await self._sets.commit()
+        if auto_ready:
+            try:
+                await self.set_status(row.id, "published")
+            except HTTPException:
+                pass
         loaded = await self._sets.get(row.id)
         result = TemplateSetCreateResult(**set_response(loaded, file_urls=self._urls(loaded)).model_dump())
         result.accepted = sum(1 for item in result.files if item.status == "accepted")
@@ -224,15 +248,44 @@ class TemplateSetService:
         loaded = await self._sets.get(set_id)
         return set_response(loaded, file_urls=self._urls(loaded)).model_dump()
 
+    async def set_tags(self, set_id: int, *, event: str, categories) -> dict:
+        """Change the event and sub-categories a set is filed under."""
+        from .template_set_catalog import normalize_event
+
+        row = await self._require(set_id)
+        try:
+            row.event_slug = normalize_event(event)
+        except CategoryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        row.categories = normalize_categories(categories)
+        await self._sets.commit()
+        loaded = await self._sets.get(set_id)
+        return set_response(loaded, file_urls=self._urls(loaded)).model_dump()
+
+    async def ready_sets(self, *, event: str, categories: list[str] | None = None, viewer_id: int | None = None) -> list[dict]:
+        """Published sets for one event that this viewer may see; more shared categories come first."""
+        rows = await self._sets.list_sets(event=event, status="published", viewer_id=viewer_id)
+        wanted = set(normalize_categories(categories))
+        scored = []
+        for index, row in enumerate(rows):
+            overlap = len(wanted & set(row.categories or [])) if wanted else 0
+            scored.append((-overlap, index, row))
+        scored.sort(key=lambda item: (item[0], item[1]))
+        return [set_response(row, file_urls=self._urls(row, public=True)).model_dump() for _, _, row in scored]
+
     async def delete(self, set_id: int) -> None:
         row = await self._require(set_id)
         if row.status == "published":
             raise HTTPException(status_code=409, detail="Unpublish the set before deleting it")
         await self._sets.delete(row)
 
-    async def get(self, set_id: int, *, published_only: bool) -> dict:
+    @staticmethod
+    def visible_to(row, viewer_id: int | None) -> bool:
+        return (getattr(row, "visibility", None) or "global") != "private" or (viewer_id is not None and row.owner_user_id == viewer_id)
+
+    async def get(self, set_id: int, *, published_only: bool, viewer_id: int | None = None, check_owner: bool = True) -> dict:
         row = await self._sets.get(set_id)
-        if row is None or (published_only and row.status != "published"):
+        if row is None or (published_only and row.status != "published") or (check_owner and not self.visible_to(row, viewer_id)):
             raise HTTPException(status_code=404, detail="Template set not found")
         return set_response(row, file_urls=self._urls(row, public=published_only)).model_dump()
 
@@ -240,9 +293,9 @@ class TemplateSetService:
         rows = await self._sets.list_sets(**filters)
         return [set_response(row, file_urls=self._urls(row, public=filters.get("status") == "published")).model_dump() for row in rows]
 
-    async def thumbnail_path(self, set_id: int, file_id: int, *, published_only: bool) -> Path:
+    async def thumbnail_path(self, set_id: int, file_id: int, *, published_only: bool, viewer_id: int | None = None, check_owner: bool = True) -> Path:
         row = await self._sets.get(set_id)
-        if row is None or (published_only and row.status != "published"):
+        if row is None or (published_only and row.status != "published") or (check_owner and not self.visible_to(row, viewer_id)):
             raise HTTPException(status_code=404, detail="Template set not found")
         target = next((item for item in row.files or [] if item.id == file_id), None)
         if target is None or not target.thumbnail_path:
@@ -254,15 +307,38 @@ class TemplateSetService:
 
     async def slot_rules(self, set_id: int) -> dict:
         row = await self._require(set_id)
-        from .slot_rules import file_slot_views, sentences_for, vocabulary
+        from .slot_rules import file_slot_views, layer_info_vocabulary, sentences_for, vocabulary
 
         files = []
         problems = []
         extra: list[str] = []
+        dirty = False
         for item in row.files or []:
             blueprint = item.blueprint or {}
+            if blueprint and item.psd_path and item.status == "accepted":
+                from .slot_split import normalize_blueprint
+
+                blueprint, split_changed = await asyncio.to_thread(normalize_blueprint, item.psd_path, blueprint, item.filename)
+                if split_changed or blueprint is not item.blueprint and blueprint.get("slot_split_version") != (item.blueprint or {}).get("slot_split_version"):
+                    item.blueprint = blueprint
+                    item.slot_count = len(blueprint.get("slots") or [])
+                    dirty = True
             extra = list(dict.fromkeys(extra + list(blueprint.get("extra_subject_tags") or [])))
-            views = file_slot_views(blueprint) if item.status == "accepted" else []
+            views = file_slot_views(blueprint, row.event_slug) if item.status == "accepted" else []
+            design_paths = {slot.get("slot_name"): slot for slot in blueprint.get("slots") or [] if slot.get("design_path")}
+            for view in views:
+                slot = design_paths.get(view["slot_name"])
+                if slot is not None:
+                    path = slot["design_path"]
+                    view["visible"] = {"path": path, "stack": int(slot.get("z_index") or 0), "hidden": False, "outline": path, "shown": path}
+            if views and item.psd_path:
+                from .slot_visibility import cached_visible_paths
+
+                shapes = await asyncio.to_thread(cached_visible_paths, item.psd_path, blueprint)
+                for view in views:
+                    shape = shapes.get(view["slot_name"])
+                    if shape is not None:
+                        view["visible"] = shape
             problems.extend(sentences_for(item.filename, views, row.event_slug, extra))
             files.append(
                 {
@@ -274,6 +350,8 @@ class TemplateSetService:
                     "slots": views,
                 }
             )
+        if dirty:
+            await self._sets.commit()
         return {
             "set_id": row.id,
             "name": row.name,
@@ -282,6 +360,7 @@ class TemplateSetService:
             "event": row.event_slug,
             "look": row.look,
             "vocabulary": vocabulary(row.event_slug, extra),
+            "layer_info_vocabulary": layer_info_vocabulary(row.event_slug),
             "extra_subject_tags": extra,
             "files": files,
             "problems": problems,
@@ -330,6 +409,40 @@ class TemplateSetService:
         report["rejected_tags"] = bad_tags
         return report
 
+    async def save_layer_info(self, set_id: int, file_id: int, slot_name: str, fields: dict) -> dict:
+        """Admin edit of one slot's placing / rule / edit. Applies to every album made from the set."""
+        from .slot_rules import layer_info_view, psd_layer_info, validate_layer_info
+
+        row = await self._require(set_id)
+        target = next((item for item in row.files or [] if item.id == file_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Template file not found")
+        blueprint = dict(target.blueprint or {})
+        slot = next((item for item in blueprint.get("slots") or [] if item.get("slot_name") == slot_name), None)
+        if slot is None:
+            raise HTTPException(status_code=404, detail="Slot not found")
+        overrides = dict(blueprint.get("slot_layer_info_overrides") or {})
+        if fields.get("reset"):
+            overrides.pop(slot_name, None)
+        else:
+            base = psd_layer_info(slot, row.event_slug).get("base_name") or ""
+            info = validate_layer_info(fields, base_name=base, event=row.event_slug)
+            if not info["valid"]:
+                raise HTTPException(status_code=422, detail={"errors": info["errors"]})
+            info["edited_at"] = datetime.now(timezone.utc).isoformat()
+            overrides[slot_name] = info
+        blueprint["slot_layer_info_overrides"] = overrides
+        target.blueprint = blueprint
+        row.version = int(row.version or 1) + 1
+        await self._sets.commit()
+        return {
+            "set_id": set_id,
+            "file_id": file_id,
+            "slot_name": slot_name,
+            "version": int(row.version or 1),
+            "layer_info": layer_info_view(slot, blueprint, row.event_slug),
+        }
+
     async def import_slot_rules(self, set_id: int, payload: bytes, content_type: str) -> dict:
         from .slot_rules import parse_rules_import
 
@@ -363,8 +476,18 @@ class TemplateSetService:
         return row
 
     async def _store_files(self, row: TemplateSet, files: list[tuple[str, bytes]], category: dict, start: int) -> None:
-        for offset, (filename, payload) in enumerate(files):
-            report = self._inspect(filename, payload, row.id, start + offset, category | {"template_id": f"set-{row.id}-{offset}"})
+        # Slot detection is CPU and disk work: run it off the event loop (the app
+        # stays responsive) and inspect up to three PSDs of a set at the same time.
+        gate = asyncio.Semaphore(3)
+
+        async def inspect(offset: int, filename: str, payload: bytes) -> dict:
+            async with gate:
+                return await asyncio.to_thread(
+                    self._inspect, filename, payload, row.id, start + offset, category | {"template_id": f"set-{row.id}-{offset}"}
+                )
+
+        reports = await asyncio.gather(*(inspect(i, name, data) for i, (name, data) in enumerate(files)))
+        for report in reports:
             await self._sets.add_file(
                 TemplateSetFile(
                     set_id=row.id,
@@ -382,6 +505,32 @@ class TemplateSetService:
                 )
             )
 
+    async def _store_design(self, row: TemplateSet, design: dict, category: dict, start: int) -> None:
+        from .template_design import design_to_blueprint, render_design_preview
+
+        name = str(design.get("name") or row.name or "Template")[:80]
+        folder = STORAGE_ROOT / str(row.id) / f"{start:02d}-design"
+        blueprint = design_to_blueprint(design, category)
+        preview = folder / "preview.png"
+        render_design_preview(design, preview)
+        problems = [] if blueprint["slots"] else ["The design has no slot layer. Add at least one slot."]
+        await self._sets.add_file(
+            TemplateSetFile(
+                set_id=row.id,
+                filename=f"{name}.design.json",
+                sort_order=start,
+                status="rejected" if problems else "accepted",
+                problems=problems,
+                psd_path=None,
+                thumbnail_path=str(preview),
+                blueprint=blueprint,
+                canvas_width=blueprint["canvas"]["width"],
+                canvas_height=blueprint["canvas"]["height"],
+                dpi=blueprint["resolution_dpi"],
+                slot_count=len(blueprint["slots"]),
+            )
+        )
+
     def _inspect(self, filename: str, payload: bytes, set_id: int, order: int, category: dict) -> dict:
         folder = STORAGE_ROOT / str(set_id) / f"{order:02d}-{Path(filename).stem}"
         psd_path = folder / Path(filename).name
@@ -394,8 +543,23 @@ class TemplateSetService:
             problems.append(explain_failure(str(exc)))
         else:
             problems.extend(structural_problems(blueprint, category))
+            if blueprint:
+                from .slot_split import normalize_blueprint
+
+                blueprint, _changed = normalize_blueprint(psd_path, blueprint, Path(filename).name)
         preview = folder / "preview.png"
-        thumbnail = str(preview) if render_spread_preview(psd_path, blueprint, preview) else None
+        # The preview and the visible slot shapes (used by the verify page) are
+        # independent reads of the same PSD: work them out side by side, so the
+        # verify page opens instantly instead of computing shapes on first view.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            shown = pool.submit(render_spread_preview, psd_path, blueprint, preview)
+            if blueprint and not problems:
+                from .slot_visibility import cached_visible_paths
+
+                pool.submit(cached_visible_paths, psd_path, blueprint)
+            thumbnail = str(preview) if shown.result() else None
         canvas = blueprint.get("canvas") or {}
         return {
             "filename": Path(filename).name,

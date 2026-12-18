@@ -54,6 +54,6 @@ python -m scripts.seed_template_sets --event wedding --look traditional --orient
 uvicorn app.main:app --reload
 ```
 
-Sign in as that admin (`POST /api/v1/auth/login`) and send the bearer token on `/api/v1/admin/template-sets`. Album generation uses a published set for the album's event, look, orientation, and size, and uses the built-in library only when no admin set is published.
+Sign in as that admin (`POST /api/v1/auth/login`) and send the bearer token on `/api/v1/admin/template-sets`. An album uses a published set for the album's event, look, orientation, and size, and uses the built-in library only when no admin set is published.
 
 **Note:** If your PostgreSQL does not have the [pgvector](https://github.com/pgvector/pgvector) extension, the migration still runs and uses `REAL[]` for embedding columns. For full AI/embedding features (face similarity, scene search), install pgvector on your Postgres server and run the migration again on a fresh DB, or add a migration to add the extension and alter columns to `vector`.

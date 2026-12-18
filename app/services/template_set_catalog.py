@@ -96,3 +96,26 @@ def parse_category(*, event: str, look: str, orientation: str, size: str) -> dic
         "orientation": normalize_orientation(orientation),
         "size": normalize_size(size),
     }
+
+
+def normalize_categories(values) -> list[str]:
+    """Event sub-categories as clean lowercase slugs, de-duplicated, order kept."""
+    if values is None:
+        return []
+    if isinstance(values, str):
+        text = values.strip()
+        if text.startswith("["):
+            import json
+
+            try:
+                values = json.loads(text)
+            except ValueError:
+                values = text.strip("[]").split(",")
+        else:
+            values = text.split(",")
+    out: list[str] = []
+    for item in values:
+        slug = "_".join(str(item or "").strip().lower().replace("-", " ").replace("_", " ").split())
+        if slug and slug not in out and len(slug) <= 40:
+            out.append(slug)
+    return out[:24]

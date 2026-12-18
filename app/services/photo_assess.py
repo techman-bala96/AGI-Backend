@@ -109,7 +109,9 @@ def assess_bytes(data: bytes, *, filename: str = "") -> dict[str, Any]:
         "low_res": low_res,
     }
     decision = judge(metrics)
+    identity = _face_vectors(im)
     return {
+        **identity,
         **decision,
         "sharpness": round(sharp, 2),
         "exposure": round(exposure, 2),
@@ -123,6 +125,19 @@ def assess_bytes(data: bytes, *, filename: str = "") -> dict[str, Any]:
         "low_res": low_res,
         "orientation": "landscape" if im.width >= im.height else "portrait",
     }
+
+
+def _face_vectors(im: Image.Image) -> dict[str, Any]:
+    """ArcFace vectors of the faces, so the fill can tell who is in the photo (pixels only)."""
+    try:
+        import numpy as np
+
+        from .face_identity import photo_faces
+
+        record = photo_faces(np.array(im)[:, :, ::-1])
+    except Exception:
+        record = None
+    return record or {}
 
 
 def _faces(im: Image.Image) -> list[dict[str, Any]]:
@@ -153,19 +168,25 @@ def _faces(im: Image.Image) -> list[dict[str, Any]]:
 def _eyes(im: Image.Image, faces: list[dict[str, Any]]) -> float | None:
     if not faces:
         return None
-    gray = im.convert("L")
+    import numpy as np
+
+    gray = np.asarray(im.convert("L"), dtype=np.int16)
     scores = []
     for face in faces:
         x, y, w, h = int(face["x_px"]), int(face["y_px"]), int(face["w_px"]), int(face["h_px"])
-        eye = gray.crop((x + int(w * 0.2), y + int(h * 0.28), x + int(w * 0.8), y + int(h * 0.55)))
-        if eye.width < 4 or eye.height < 4:
+        x0, y0 = max(0, x + int(w * 0.2)), max(0, y + int(h * 0.28))
+        x1, y1 = min(gray.shape[1], x + int(w * 0.8)), min(gray.shape[0], y + int(h * 0.55))
+        eye = gray[y0:y1, x0:x1]
+        if eye.shape[0] < 4 or eye.shape[1] < 4:
             continue
-        px = list(eye.getdata())
-        # Vertical contrast in the eye band is high when the eye is open.
-        row = eye.width
-        diffs = [abs(px[i] - px[i + row]) for i in range(0, len(px) - row, 3)]
-        if diffs:
-            scores.append(min(1.0, (sum(diffs) / len(diffs)) / 28))
+        # Vertical contrast in the eye band is high when the eye is open (same
+        # measure as before, done with numpy instead of a Python pixel loop).
+        flat = eye.reshape(-1)
+        row = eye.shape[1]
+        idx = np.arange(0, flat.size - row, 3)
+        if idx.size:
+            diffs = np.abs(flat[idx] - flat[idx + row])
+            scores.append(min(1.0, float(diffs.mean()) / 28))
     if not scores:
         return None
     return sum(scores) / len(scores)
