@@ -460,3 +460,119 @@ def test_crop_slides_a_head_out_from_under_a_photo_above():
     aspect = 0.647
     crop = fill_crop(864, 1152, faces, aspect, mask)
     assert crop_zoom(864, 1152, crop, aspect) > 0.9
+
+
+def test_dynamic_scene_analysis_distinguishes_building_mandap_fire_closeup_walking():
+    from PIL import Image, ImageDraw
+    from app.services.photo_assess import analyze_scene
+
+    # 1. Architectural building (strong horizontal/vertical lines, 0 faces) -> venue/building
+    bldg = Image.new("RGB", (640, 360), (220, 225, 230))
+    d = ImageDraw.Draw(bldg)
+    for x in range(40, 620, 60):
+        d.rectangle([x, 60, x + 20, 340], fill=(40, 40, 45))
+    for y in range(60, 340, 50):
+        d.line([(20, y), (620, y)], fill=(30, 30, 35), width=4)
+    res_bldg = analyze_scene(bldg, [])
+    assert "venue" in res_bldg["scene_labels"] and len(res_bldg["visual_sig"]) == 24
+
+    # 2. Curved floral mandap (diagonal/curved arcs, 0 faces) -> mandap/decor
+    mandap = Image.new("RGB", (640, 360), (245, 230, 235))
+    dm = ImageDraw.Draw(mandap)
+    for cx in range(60, 600, 70):
+        for cy in range(60, 320, 70):
+            dm.ellipse([cx - 28, cy - 28, cx + 28, cy + 28], outline=(200, 40, 120), width=4)
+    res_mandap = analyze_scene(mandap, [])
+    assert "mandap" in res_mandap["scene_labels"]
+
+    # 3. Fire ritual (bright orange flame core in lower half + warm saturated room, 2 faces)
+    fire = Image.new("RGB", (640, 360), (180, 90, 20))
+    df = ImageDraw.Draw(fire)
+    df.ellipse([240, 200, 400, 340], fill=(255, 165, 10))
+    res_fire = analyze_scene(fire, [(120, 60, 60, 70), (460, 60, 60, 70)])
+    assert "fire" in res_fire["scene_labels"] and "ritual" in res_fire["scene_labels"]
+
+    # 4. Intimate close-up ritual (2 large faces >= 22% height, indoor) -> thaali/close
+    indoor = Image.new("RGB", (640, 360), (160, 130, 110))
+    res_close = analyze_scene(indoor, [(200, 90, 80, 100), (340, 95, 80, 100)])
+    assert "thaali" in res_close["scene_labels"] and "close" in res_close["scene_labels"]
+
+    # 5. Full-length walking couple (2 small faces <= 12% height near top) -> walking
+    res_walk = analyze_scene(indoor, [(280, 40, 30, 35), (330, 42, 30, 35)])
+    assert "walking" in res_walk["scene_labels"]
+
+
+def test_dynamic_framing_and_subscene_matching():
+    from app.services.layer_info_fill import apply_layer_info
+    from app.services.slot_layer_info import parse_layer_info
+
+    class Ident:
+        def __init__(self, i, r):
+            self.id, self.role_key = i, r
+
+    by_role = {"bride": [Ident(1, "bride")], "groom": [Ident(2, "groom")]}
+    s_close = apply_layer_info(
+        SlotIn(id="close", aspect=1.8, order=0, sheet="s1"),
+        parse_layer_info("placing: thaali ritual (close) | rule: bride+groom(2) | edit: natural", event="wedding"),
+        by_role,
+    )
+    s_wide = apply_layer_info(
+        SlotIn(id="wide", aspect=1.8, order=1, sheet="s1"),
+        parse_layer_info("placing: couple (wide) | rule: bride+groom(2) | edit: natural", event="wedding"),
+        by_role,
+    )
+    s_walk = apply_layer_info(
+        SlotIn(id="walk", aspect=2.0, order=2, sheet="s1"),
+        parse_layer_info("placing: couple walking (wide pill) | rule: bride+groom(2) | edit: natural", event="wedding"),
+        by_role,
+    )
+
+    p_close = PhotoIn(
+        id="p_close", people={"1", "2"}, width=1280, height=720, quality=0.9, shot_type="couple",
+        face_boxes=[(420, 200, 150, 200), (680, 200, 150, 200)], series="thaali", words={"thaali", "close"},
+    )
+    p_wide = PhotoIn(
+        id="p_wide", people={"1", "2"}, width=1280, height=720, quality=0.9, shot_type="couple",
+        face_boxes=[(520, 160, 90, 115), (680, 160, 90, 115)], series="couple", words=set(),
+    )
+    # Profile walking couple: only groom recognized + 1 unknown face, small full-body faces.
+    p_walk = PhotoIn(
+        id="p_walk", people={"2"}, unregistered_faces=1, width=1280, height=720, quality=0.9, shot_type="couple",
+        face_boxes=[(560, 90, 55, 68), (660, 92, 55, 68)], series="couple", words={"walking", "full", "body"},
+    )
+    got = by_id(assign([s_close, s_wide, s_walk], [p_close, p_wide, p_walk]))
+    assert got["close"].photo_id == "p_close"
+    assert got["wide"].photo_id == "p_wide"
+    assert got["walk"].photo_id == "p_walk"
+
+
+def test_group_photo_is_gated_out_of_couple_slot():
+    s_couple = SlotIn(id="c", required={"1", "2"}, min_count=2, max_count=2, shot_type="couple", aspect=1.8, order=0, allow_uncovered=True)
+    s_group = SlotIn(id="g", required={"1", "2"}, min_count=3, max_count=5, shot_type="group", aspect=1.8, order=1, allow_uncovered=True)
+    p_group = PhotoIn(
+        id="five_people", people=set(), unregistered_faces=2, width=1280, height=720, quality=0.9, shot_type="group",
+        face_boxes=[(200, 200, 60, 70), (350, 200, 60, 70), (500, 200, 60, 70), (650, 200, 60, 70), (800, 200, 60, 70)],
+    )
+    p_couple = PhotoIn(
+        id="two_people", people={"1"}, unregistered_faces=1, width=1280, height=720, quality=0.9, shot_type="couple",
+        face_boxes=[(450, 200, 90, 110), (700, 200, 90, 110)],
+    )
+    got = by_id(assign([s_couple, s_group], [p_group, p_couple]))
+    assert got["c"].photo_id == "two_people"
+    assert got["g"].photo_id == "five_people"
+
+
+def test_per_sheet_visual_diversity_avoids_identical_histograms_and_repeats():
+    s1 = SlotIn(id="s1", required={"1", "2"}, min_count=2, max_count=2, shot_type="couple", aspect=1.8, order=0, sheet="sh1")
+    s2 = SlotIn(id="s2", required={"1", "2"}, min_count=2, max_count=2, shot_type="couple", aspect=1.8, order=1, sheet="sh1")
+    s3 = SlotIn(id="s3", required={"1", "2"}, min_count=2, max_count=2, shot_type="couple", aspect=1.8, order=2, sheet="sh2")
+    sig_warm = [1.0, 0.0, 0.0, 0.0]
+    sig_cool = [0.0, 0.0, 1.0, 0.0]
+    boxes = [(450, 200, 90, 110), (700, 200, 90, 110)]
+    p1 = PhotoIn(id="p1", people={"1", "2"}, face_boxes=boxes, width=1280, height=720, quality=0.9, shot_type="couple", group="g1", visual_sig=sig_warm)
+    p2 = PhotoIn(id="p2", people={"1", "2"}, face_boxes=boxes, width=1280, height=720, quality=0.9, shot_type="couple", group="g1", visual_sig=sig_warm)
+    p3 = PhotoIn(id="p3", people={"1", "2"}, face_boxes=boxes, width=1280, height=720, quality=0.89, shot_type="couple", group="g2", visual_sig=sig_cool)
+    got = by_id(assign([s1, s2, s3], [p1, p2, p3]))
+    # Sheet sh1 must NEVER contain both copies of group g1!
+    sh1_groups = {"g1" if got[k].photo_id in ("p1", "p2") else "g2" for k in ("s1", "s2")}
+    assert sh1_groups == {"g1", "g2"}

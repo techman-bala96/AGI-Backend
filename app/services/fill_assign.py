@@ -42,6 +42,10 @@ class PhotoIn:
     # Same picture as other uploads (near-duplicate group). One sheet never shows a
     # picture twice, so two photos of one group are kept on different sheets.
     group: str = ""
+    # Compact normalized color histogram for per-sheet visual diversity.
+    visual_sig: list[float] = field(default_factory=list)
+    # Measured sharpness (edge variance) for subtle quality tie-breaking.
+    sharpness: float = 0.0
 
 
 # Extra cost of a spare (near-duplicate) frame: a distinct photo always wins when one fits.
@@ -359,7 +363,7 @@ def spread_repeats(
     sheets. When the assignment puts two of them on the same sheet, the cheaper
     exchange with another sheet (or an unused photo) moves one away.
     """
-    blocked = 400.0
+    blocked = 4000.0
     chosen = dict(chosen)
 
     def group(pi: int) -> str:
@@ -374,7 +378,7 @@ def spread_repeats(
         }
 
     for _ in range(4 * max(1, len(slots))):
-        conflict = None
+        conflicts: list[tuple[int, int]] = []
         seen: dict[tuple[str, str], int] = {}
         for si in sorted(chosen):
             pi = chosen[si]
@@ -382,40 +386,118 @@ def spread_repeats(
                 continue
             key = (slots[si].sheet, group(pi))
             if key in seen:
-                other = seen[key]
-                # Move the dearer of the two (spare frames cost more).
-                conflict = si if cost[si][pi] >= cost[other][chosen[other]] else other
-                break
-            seen[key] = si
-        if conflict is None:
+                conflicts.append((seen[key], si))
+            else:
+                seen[key] = si
+        if not conflicts:
             break
-        si = conflict
-        pi = chosen[si]
-        here = slots[si].sheet
-        best: tuple[float, int, int | None] | None = None
+        moved = False
         used = {p for p in chosen.values()}
-        for qi in range(len(photos)):
-            if qi in used or cost[si][qi] >= blocked or group(qi) in sheet_groups(here, si):
-                continue
-            delta = cost[si][qi] - cost[si][pi]
-            if best is None or delta < best[0]:
-                best = (delta, qi, None)
-        for sk, pk in chosen.items():
-            if sk == si or pk == empty_col or pk >= len(photos) or slots[sk].sheet == here:
-                continue
-            if cost[si][pk] >= blocked or cost[sk][pi] >= blocked:
-                continue
-            if group(pk) in sheet_groups(here, si) or group(pi) in sheet_groups(slots[sk].sheet, sk):
-                continue
-            delta = cost[si][pk] + cost[sk][pi] - cost[si][pi] - cost[sk][pk]
-            if best is None or delta < best[0]:
-                best = (delta, pk, sk)
-        if best is None:
+        for first_si, second_si in conflicts:
+            # Try moving either slot of the conflicting pair; pick the lowest-cost valid swap.
+            candidates = sorted(
+                (first_si, second_si),
+                key=lambda s_idx: cost[s_idx][chosen[s_idx]],
+                reverse=True,
+            )
+            best: tuple[float, int, int, int | None] | None = None
+            for si in candidates:
+                pi = chosen[si]
+                here = slots[si].sheet
+                for qi in range(len(photos)):
+                    if qi in used or cost[si][qi] >= blocked or group(qi) in sheet_groups(here, si):
+                        continue
+                    delta = cost[si][qi] - cost[si][pi]
+                    if best is None or delta < best[0]:
+                        best = (delta, si, qi, None)
+                for sk, pk in chosen.items():
+                    if sk == si or pk == empty_col or pk >= len(photos) or slots[sk].sheet == here:
+                        continue
+                    if cost[si][pk] >= blocked or cost[sk][pi] >= blocked:
+                        continue
+                    if group(pk) in sheet_groups(here, si) or group(pi) in sheet_groups(slots[sk].sheet, sk):
+                        continue
+                    delta = cost[si][pk] + cost[sk][pi] - cost[si][pi] - cost[sk][pk]
+                    if best is None or delta < best[0]:
+                        best = (delta, si, pk, sk)
+            if best is not None:
+                _delta, si, qi, sk = best
+                pi = chosen[si]
+                if sk is not None:
+                    chosen[sk] = pi
+                chosen[si] = qi
+                moved = True
+                break
+        if not moved:
             break
-        _delta, qi, sk = best
-        if sk is not None:
-            chosen[sk] = pi
-        chosen[si] = qi
+
+    # Second pass: per-sheet visual diversity. If two distinct photos on the same sheet
+    # have nearly identical color histograms (cos >= 0.96), swap one with an unused or
+    # other-sheet photo when assignment cost stays nearly identical (delta <= 15).
+    def _vsim(a: list[float], b: list[float]) -> float:
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        return sum(x * y for x, y in zip(a, b))
+
+    def _max_sheet_sim(sheet: str, cand_pi: int, skip_si: int) -> float:
+        sig = photos[cand_pi].visual_sig
+        if not sig:
+            return 0.0
+        best_s = 0.0
+        for osi, opi in chosen.items():
+            if osi == skip_si or opi == empty_col or opi >= len(photos) or slots[osi].sheet != sheet:
+                continue
+            best_s = max(best_s, _vsim(sig, photos[opi].visual_sig))
+        return best_s
+
+    for _ in range(2 * max(1, len(slots))):
+        improved = False
+        by_sheet: dict[str, list[int]] = {}
+        for si, pi in chosen.items():
+            if pi != empty_col and pi < len(photos) and slots[si].sheet:
+                by_sheet.setdefault(slots[si].sheet, []).append(si)
+        for sheet, sis in by_sheet.items():
+            for idx_a in range(len(sis)):
+                for idx_b in range(idx_a + 1, len(sis)):
+                    sa, sb = sis[idx_a], sis[idx_b]
+                    pa_i, pb_i = chosen[sa], chosen[sb]
+                    sim_now = _vsim(photos[pa_i].visual_sig, photos[pb_i].visual_sig)
+                    if sim_now < 0.96:
+                        continue
+                    # Try swapping sb with another sheet slot or unused photo of near-equal cost.
+                    used_set = set(chosen.values())
+                    best_swap: tuple[float, int, int | None] | None = None
+                    for qi in range(len(photos)):
+                        if qi in used_set or cost[sb][qi] >= blocked or group(qi) in sheet_groups(sheet, sb):
+                            continue
+                        delta = cost[sb][qi] - cost[sb][pb_i]
+                        if delta <= 15.0 and _max_sheet_sim(sheet, qi, sb) < sim_now - 0.03:
+                            if best_swap is None or delta < best_swap[0]:
+                                best_swap = (delta, qi, None)
+                    for sk, pk in chosen.items():
+                        if sk == sb or pk == empty_col or pk >= len(photos) or slots[sk].sheet == sheet:
+                            continue
+                        if cost[sb][pk] >= blocked or cost[sk][pb_i] >= blocked:
+                            continue
+                        if group(pk) in sheet_groups(sheet, sb) or group(pb_i) in sheet_groups(slots[sk].sheet, sk):
+                            continue
+                        delta = cost[sb][pk] + cost[sk][pb_i] - cost[sb][pb_i] - cost[sk][pk]
+                        if delta <= 15.0 and _max_sheet_sim(sheet, pk, sb) < sim_now - 0.03 and _max_sheet_sim(slots[sk].sheet, pb_i, sk) < 0.96:
+                            if best_swap is None or delta < best_swap[0]:
+                                best_swap = (delta, pk, sk)
+                    if best_swap is not None:
+                        _d, qi, sk = best_swap
+                        if sk is not None:
+                            chosen[sk] = pb_i
+                        chosen[sb] = qi
+                        improved = True
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+        if not improved:
+            break
     return chosen
 
 
@@ -471,6 +553,8 @@ def image_gate(slot: SlotIn, photo: PhotoIn) -> str | None:
         return "portrait slot needs a real portrait photo"
     if kind == "detail" and pkind in ("couple", "group", "family"):
         return "detail slot cannot take a people photo"
+    if kind == "couple" and max(len(photo.face_boxes), len(photo.people) + photo.unregistered_faces) >= 5:
+        return "group photo does not suit a couple slot"
     slot_shape = shape_of(slot.aspect)
     ratio = photo.width / max(1, photo.height)
     photo_shape = "horizontal" if ratio >= 1.15 else "vertical" if ratio <= 0.9 else "square"
@@ -544,9 +628,7 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
     if required and not covered and not slot.allow_uncovered:
         return None
     extras = present - required
-    count = len(present) + photo.unregistered_faces
-    if count == 0 and photo.face_boxes:
-        count = len(photo.face_boxes)
+    count = max(len(present) + photo.unregistered_faces, len(photo.face_boxes))
     count_ok = slot.min_count <= count <= max(slot.max_count, len(required) or slot.max_count)
     # A group hole (room for more people than it names) may show other registered
     # people too, e.g. the bride in a family group, as long as the head count fits.
@@ -573,8 +655,14 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
         score += 80 if _is_main(slot, pid) else 25
     if count_ok:
         score += 40
-    elif required and len(present) > slot.max_count:
-        score += 8
+    else:
+        if count > slot.max_count:
+            excess = count - slot.max_count
+            # Keep large group photos (4+ faces) out of 2-person couple slots.
+            per_face = 260.0 if (slot.max_count <= 2 and count >= 4) else 150.0
+            score -= per_face * excess
+        elif count < slot.min_count:
+            score -= 40.0 * (slot.min_count - count)
     score += max(0.0, photo.quality) * 30
     if slot.look and photo.look and slot.look != "both" and photo.look not in (slot.look, "both"):
         score -= 20
@@ -584,15 +672,57 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
         score -= 30
     if slot.chapter and photo.chapter:
         score += 220 if slot.chapter == photo.chapter else -90
-    # Layer info placing: same series wins, so one series stays in neighbouring slots.
-    if slot.series and photo.series:
-        score += 220 if slot.series == photo.series else -90
-    if slot.placing_words and photo.words:
-        score += 15 * len(slot.placing_words & photo.words)
+    # Profile / candid spouse credit: in walking or fire-ritual couple shots, one spouse
+    # often faces sideways or downward so face recognition confirms 1 of 2 main roles while
+    # the other face remains an unrecognized face (no wrong registered role present).
+    specific_series = {"thaali", "saptapadi", "kanya", "ritual", "mandap", "venue"}
+    framing_in_band = False
+    framing_dist = 0.0
     if slot.framing and photo.face_boxes:
         frac = max(h for _x, _y, _w, h in photo.face_boxes) / max(1, photo.height)
-        if slot.framing[0] <= frac <= slot.framing[1]:
-            score += 40
+        lo, hi = slot.framing
+        if lo <= frac <= hi:
+            framing_in_band = True
+        else:
+            framing_dist = (lo - frac) if frac < lo else (frac - hi)
+
+    if (
+        len(required) == 2
+        and len(covered) == 1
+        and not extras
+        and photo.unregistered_faces >= 1
+        and (count_ok or (slot.series in specific_series and count <= slot.max_count + 1))
+    ):
+        series_hit = bool(slot.series and photo.series and slot.series == photo.series and slot.series in specific_series)
+        word_hit = bool(slot.placing_words and photo.words and (slot.placing_words & photo.words))
+        if series_hit or (framing_in_band and word_hit):
+            score += 550 if count_ok else 420
+
+    # Non-bride support role protection (e.g. groom+priest fire ritual should not be
+    # taken by a bride+groom couple photo when a non-bride ritual photo exists).
+    if "priest" in slot.roles and "bride" not in slot.roles:
+        for pid in present:
+            if "bride" in _name(slot, pid).lower():
+                score -= 140
+                break
+
+    # Layer info placing: specific sub-scenes (thaali, saptapadi, ritual, mandap, venue)
+    # carry stronger affinity and mismatch penalty so generic couple shots do not steal them.
+    if slot.series and photo.series:
+        if slot.series == photo.series:
+            score += 320 if slot.series in specific_series else 220
+        else:
+            is_spec = slot.series in specific_series or photo.series in specific_series
+            score -= 240 if is_spec else 90
+    if slot.placing_words and photo.words:
+        score += 35 * len(slot.placing_words & photo.words)
+    if slot.framing and photo.face_boxes:
+        if framing_in_band:
+            score += 140
+        else:
+            score -= min(200.0, framing_dist * 900.0)
+    if photo.sharpness > 0:
+        score += min(8.0, photo.sharpness / 400.0)
     if photo.face_boxes and photo.width > 1 and photo.height > 1:
         # Framing like the golden output: a loose crop that shows the whole photo
         # wins over a tight zoom on one face (which cuts hair and looks pixelated).
@@ -770,13 +900,13 @@ def assign(slots: list[SlotIn], photos: list[PhotoIn]) -> list[Placement]:
                     scored = (soft[0] - LEAST_BAD_PENALTY, "partial", soft[2])
             row_detail.append(scored)
             if scored is None:
-                row_cost.append(400.0)
+                row_cost.append(4000.0)
             else:
                 row_cost.append(-scored[0] + (SPARE_PENALTY if photo.spare else 0.0))
         # Leaving a required hole empty is worse than a weak positive score.
         # Leaving an optional hole empty beats a weak fill.
         # A layer-info slot takes any usable photo before it stays empty (no empty slots).
-        row_cost.append(-5.0 if slot.optional else (300.0 if slot.allow_uncovered else 50.0))
+        row_cost.append(-5.0 if slot.optional else (2000.0 if slot.allow_uncovered else 50.0))
         row_detail.append(None)
         cost.append(row_cost)
         detail.append(row_detail)

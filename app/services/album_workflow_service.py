@@ -856,7 +856,7 @@ class AlbumWorkflowService:
 
         from ..models.models import Image
         from .fill_assign import PhotoIn, SlotIn, assign, crop_containing, fuse_compound_groups, protected_box
-        from .photo_assess import assess_bytes, group_duplicates
+        from .photo_assess import analyze_scene_bytes, assess_bytes, group_duplicates
 
         images = list(
             (await self._session.execute(select(Image).where(Image.album_id == album_id).order_by(Image.id))).scalars()
@@ -891,11 +891,25 @@ class AlbumWorkflowService:
         grouped = {row["id"]: row for row in records}
         for img in images:
             row = grouped.get(img.id) or {}
+            meta = dict(img.technical_metadata or {})
+            changed = False
+            # Backfill dynamic visual scene analysis on already-uploaded images if missing.
+            if meta.get("scene_features") is None and img.storage_path and storage_service.exists(img.storage_path):
+                scene = analyze_scene_bytes(storage_service.get_bytes(img.storage_path), meta.get("face_boxes") or [])
+                meta.update(scene)
+                changed = True
+            # Always sync canonical duplicate_of on BOTH keepers (None) and culled duplicates.
+            new_dup = row.get("duplicate_of")
+            if meta.get("duplicate_of") != new_dup:
+                meta["duplicate_of"] = new_dup
+                changed = True
             if row.get("cull") == "culled":
                 img.cull_status = "culled"
-                meta = dict(img.technical_metadata or {})
                 meta["reasons"] = row.get("reasons") or meta.get("reasons") or []
-                meta["duplicate_of"] = row.get("duplicate_of")
+                changed = True
+            elif row.get("cull") == "active" and img.cull_status == "culled":
+                img.cull_status = "active"
+            if changed:
                 img.technical_metadata = meta
 
         idents = list(
@@ -1031,7 +1045,9 @@ class AlbumWorkflowService:
                     taken_at=str(meta.get("taken_at") or ""),
                     series=series,
                     words=words_of(" ".join(places + labels)),
-                    group=str(meta.get("duplicate_of") or img.id),
+                    group=str((grouped.get(img.id) or {}).get("duplicate_of") or img.id),
+                    visual_sig=list(meta.get("visual_sig") or []),
+                    sharpness=float(meta.get("sharpness") or 0.0),
                 )
             )
         names = {

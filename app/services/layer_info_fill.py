@@ -47,11 +47,14 @@ PLACE_SERIES = {"venue", "mandap"}
 
 # Framing words in placing -> band of (largest face height / photo height).
 FRAMING_BANDS: tuple[tuple[str, tuple[float, float]], ...] = (
+    ("walking", (0.0, 0.125)),
     ("full body", (0.0, 0.15)),
     ("upper body", (0.15, 0.30)),
     ("close-up", (0.28, 1.0)),
     ("close up", (0.28, 1.0)),
-    ("close", (0.20, 1.0)),
+    ("close", (0.22, 1.0)),
+    ("full frame", (0.11, 0.21)),
+    ("wide", (0.08, 0.21)),
 )
 
 
@@ -101,11 +104,17 @@ def photo_series(roles: Iterable[str], places: list[str], labels: list[str], fac
     """Series of a photo from what the app knows about it, never from the file name:
     objects / places the user registered and tagged, labels from image analysis, then the
     registered people in it (bride + groom -> couple, family members -> family, ...)."""
+    rules = {_rule_role(r) for r in roles if r}
     for text in list(places) + list(labels):
         series = series_of(text)
         if series:
+            # Disambiguate fire ceremonies: groom without bride in a 2-person fire shot
+            # is the homam/priest ritual; bride+groom or 3+ people at fire is saptapadi.
+            if series == "ritual" and face_count >= 3:
+                return "saptapadi"
+            if series == "ritual" and "bride" in rules and "groom" in rules:
+                return "saptapadi"
             return series
-    rules = {_rule_role(r) for r in roles if r}
     if "bride" in rules and "groom" in rules:
         return "couple" if face_count <= 3 else ("family" if "fam" in rules else "friends" if "frd" in rules else "couple")
     if "fam" in rules and face_count >= 3:
