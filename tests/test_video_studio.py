@@ -493,3 +493,103 @@ def test_video_studio_storage_summary_and_safe_cleanup(tmp_path: Path):
         assert rendered_film.exists(), "Cleanup must never delete rendered output films"
     finally:
         delete_project(pid)
+
+
+def test_letterbox_safe_zone_uses_single_bar_helper_and_strict_clearance():
+    """Pill bottom must sit strictly above height - bar_h - max(36, 4% height), with bar_h from letterbox_bar_height."""
+    from app.services.video_renderer import (
+        letterbox_bar_height,
+        letterbox_filter,
+        letterbox_safe_margin,
+        lower_third_geometry,
+    )
+
+    for width, height in ((1280, 720), (1920, 1080), (720, 1280), (1080, 1920)):
+        bar = letterbox_bar_height(width, height)
+        assert f"h={bar}" in letterbox_filter(bar)
+        assert f"y=ih-{bar}" in letterbox_filter(bar)
+        geom = lower_third_geometry(width, height, letterbox_bar=bar)
+        limit = height - bar - letterbox_safe_margin(height)
+        assert geom["y1"] < limit, f"pill bottom {geom['y1']} not strictly above {limit} at {width}x{height}"
+        assert geom["y0"] >= bar + letterbox_safe_margin(height)
+        # A stale/mismatched bar argument can never move the pill: geometry re-derives bar_h from the helper
+        assert lower_third_geometry(width, height, letterbox_bar=bar + 20) == geom
+
+
+def test_outro_card_content_stays_inside_letterbox_safe_window(tmp_path: Path):
+    """Border, crest, text and 'Crafted with Album Intelligence' footer stay inside [bar+36, h-bar-36] even after zoom."""
+    from app.services.video_renderer import (
+        CARD_ZOOM_MAX,
+        _create_editorial_card_png,
+        letterbox_bar_height,
+        letterbox_safe_margin,
+        letterbox_safe_window,
+    )
+    from app.services.video_themes import get_theme
+    from PIL import Image
+    import numpy as np
+
+    theme = get_theme("royal_classic")
+    for width, height in ((1280, 720), (1920, 1080)):
+        bar = letterbox_bar_height(width, height)
+        png = _create_editorial_card_png(
+            tmp_path / f"outro_{height}.png", width, height, theme,
+            kicker="Priya & Karthik", title="Forever Begins Today",
+            subtitle="18 December 2026  ·  Thanjavur Palace Hall",
+            footer="Crafted with Album Intelligence", letterbox_bar=bar,
+        )
+        a = np.asarray(Image.open(png).convert("RGB")).astype(int)
+        # Background reference: the plain card interior just inside the left edge (glow only)
+        b = np.empty_like(a)
+        side = a[:, int(width * 0.10) : int(width * 0.10) + 36]
+        b_side = np.median(side[int(height * 0.40) : int(height * 0.60)].reshape(-1, 3), axis=0)
+        b[:, width // 2 - 250 : width // 2 + 250] = np.median(
+            a[:, width // 2 - 250 : width // 2 + 250][int(height * 0.66) : int(height * 0.70)], axis=(0, 1)
+        )
+        # Only compare the outer columns where the border is the sole drawn element on plain card
+        safe_top, safe_bot = letterbox_safe_window(width, height, bar)
+        assert safe_top == bar + letterbox_safe_margin(height)
+        # Map rows through the maximum Ken Burns zoom (content moves away from centre)
+        cy = height / 2.0
+        rows = np.where((np.abs(side - b_side).sum(axis=2) > 30).any(axis=1))[0]
+        assert rows.size, "border not found"
+        top_z = cy + (rows.min() - cy) * CARD_ZOOM_MAX
+        bot_z = cy + (rows.max() - cy) * CARD_ZOOM_MAX
+        assert top_z > safe_top, f"card border top {top_z:.1f} outside safe window {safe_top}"
+        assert bot_z < safe_bot, f"card border bottom {bot_z:.1f} outside safe window {safe_bot}"
+        # Footer glyphs: centre band below the subtitle
+        band = np.abs(a[:, width // 2 - 250 : width // 2 + 250] - b[:, width // 2 - 250 : width // 2 + 250]).sum(axis=2)
+        frows = np.where((band > 40).any(axis=1))[0]
+        # Exclude the horizontal border lines; keep only footer glyphs between subtitle and border
+        frows = frows[(frows > height * 0.62) & (frows < rows.max() - 6)]
+        assert frows.size, "footer not found"
+        foot_bot_z = cy + (frows.max() - cy) * CARD_ZOOM_MAX
+        assert foot_bot_z < safe_bot, f"footer bottom {foot_bot_z:.1f} outside safe window {safe_bot}"
+        assert foot_bot_z < bot_z, "footer must sit above the card border"
+
+
+def test_renamed_chapter_on_same_chapter_id_shows_its_own_lower_third(tmp_path: Path):
+    """Director renames clip 2 to RECEPTION while chapter_id stays 'ceremony': 02 · RECEPTION must still render."""
+    from app.services.video_analyzer import number_chapters_in_playback_order
+    from app.services.video_renderer import chapter_key, render_studio_film
+
+    c1 = _make_sample_mp4(tmp_path / "a.mp4", duration=3.0, freq=330)
+    c2 = _make_sample_mp4(tmp_path / "b.mp4", duration=3.0, freq=440)
+    shots = [
+        {"shot_id": "s1", "source_path": str(c1), "start_s": 0.3, "end_s": 2.1, "duration_s": 1.8, "fps": 30.0,
+         "has_audio": True, "chapter_id": "ceremony", "chapter_label": "MUHURTHAM", "speed": 0.5, "included": True},
+        {"shot_id": "s2", "source_path": str(c2), "start_s": 0.3, "end_s": 2.1, "duration_s": 1.8, "fps": 30.0,
+         "has_audio": True, "chapter_id": "ceremony", "chapter_label": "RECEPTION", "speed": 0.5, "included": True},
+    ]
+    assert chapter_key(shots[0]) != chapter_key(shots[1])
+    number_chapters_in_playback_order(shots)
+    assert [s["chapter_number"] for s in shots] == ["01", "02"]
+
+    project = {"title": "Priya & Karthik", "event_type": "wedding", "theme_id": "royal_classic",
+               "film_mode": "highlight", "aspect_ratio": "16:9",
+               "director": {"letterbox": True, "grade_intensity": "rich_film", "export_quality": "1080p"}}
+    work = tmp_path / "work"
+    out = tmp_path / "renamed.mp4"
+    render_studio_film(project, shots, None, work, out)
+    assert (work / "lt_000.png").exists(), "01 · MUHURTHAM lower-third missing"
+    assert (work / "lt_001.png").exists(), "02 · RECEPTION lower-third missing"

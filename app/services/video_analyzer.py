@@ -12,6 +12,7 @@ import numpy as np
 
 from .face_detect import face_boxes
 from .music_library import snap_duration_to_beats
+from .video_renderer import chapter_key
 from .video_themes import get_event_profile, get_film_mode
 
 
@@ -103,7 +104,7 @@ def number_chapters_in_playback_order(shots: list[dict[str, Any]]) -> list[dict[
     for shot in shots:
         if not shot.get("included", True):
             continue
-        key = str(shot.get("chapter_id") or shot.get("chapter_label") or "")
+        key = chapter_key(shot)
         if key != prev_key:
             seq += 1
             prev_key = key

@@ -93,6 +93,53 @@ def _draw_thoranam_crest(draw: ImageDraw.ImageDraw, cx: int, cy: int, size: int,
         draw.polygon(poly, fill=(*accent, 215))
 
 
+# Gentle Ken Burns push-in applied to the static intro/outro cards (see _render_card_clip).
+CARD_ZOOM_MAX = 1.035
+
+
+def letterbox_bar_height(width: int, height: int, ratio: float = 2.35) -> int:
+    """Height of each black bar that turns the frame into a 2.35:1 cinema window (even number).
+
+    Single source of truth: the FFmpeg drawbox mattes, the chapter lower-third pill and the
+    editorial intro/outro cards all derive their bar height from this helper.
+    """
+    window = width / ratio
+    bar = int(round((height - window) / 2.0))
+    bar -= bar % 2
+    return max(0, bar)
+
+
+def letterbox_safe_margin(height: int) -> int:
+    """Breathing room kept between cinema-window content and the black matte edges."""
+    return max(36, int(height * 0.04))
+
+
+def letterbox_safe_window(width: int, height: int, letterbox_bar: int) -> tuple[int, int]:
+    """Vertical [top, bottom] band in which overlays/cards must sit.
+
+    With letterbox on, the band is [bar + margin, height - bar - margin] using the SAME bar
+    height as the FFmpeg drawbox; otherwise it is the full frame.
+    """
+    if letterbox_bar and letterbox_bar > 0:
+        bar = letterbox_bar_height(width, height)
+        margin = letterbox_safe_margin(height)
+        return bar + margin, height - bar - margin
+    return 0, height
+
+
+def chapter_key(shot: dict[str, Any]) -> str:
+    """Identity of the chapter a shot belongs to, as the viewer sees it.
+
+    The visible chapter title (chapter_label) wins: when the director renames a clip's chapter
+    (e.g. THE CEREMONY -> RECEPTION) the underlying chapter_id stays the same, so keying on
+    chapter_id would silently hide the new chapter's lower-third.
+    """
+    label = str(shot.get("chapter_label") or "").strip()
+    if label:
+        return "label:" + " ".join(label.upper().split())
+    return "id:" + str(shot.get("chapter_id") or "").strip()
+
+
 def _create_editorial_card_png(
     out_png: Path,
     width: int,
@@ -122,12 +169,16 @@ def _create_editorial_card_png(
         alpha = int(28 * (1.0 - frac))
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*glow, alpha))
 
-    bar = max(0, int(letterbox_bar))
     pad_x = max(24, int(min(width, height) * 0.055))
-    if bar > 0:
-        inner_v = max(18, int(height * 0.032))
-        top_pad = bar + inner_v
-        bot_pad = height - bar - inner_v
+    letterboxed = bool(letterbox_bar and letterbox_bar > 0)
+    if letterboxed:
+        # Safe band inside the 2.35:1 window, measured from the same bar height FFmpeg draws.
+        safe_top, safe_bot = letterbox_safe_window(width, height, letterbox_bar)
+        # The card clip gently zooms in (CARD_ZOOM_MAX); pull the layout inward so that even at
+        # maximum zoom the border + footer stay strictly inside the safe band.
+        zoom_pad = int(math.ceil((safe_bot - safe_top) * (CARD_ZOOM_MAX - 1.0) / 2.0)) + 4
+        top_pad = safe_top + zoom_pad
+        bot_pad = safe_bot - zoom_pad
     else:
         top_pad = pad_x
         bot_pad = height - pad_x
@@ -172,7 +223,10 @@ def _create_editorial_card_png(
 
     if footer:
         fw = draw.textlength(footer, font=foot_font)
-        foot_y = bot_pad - int(32 * scale)
+        # Anchor by the glyphs' real bottom so the whole footer sits above the border with padding.
+        fb = draw.textbbox((0, 0), footer, font=foot_font)
+        foot_gap = int((26 if letterboxed else 32) * scale)
+        foot_y = bot_pad - foot_gap - fb[3]
         draw.text((cx - fw / 2, foot_y), footer, fill=(*muted, 195), font=foot_font)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -190,14 +244,19 @@ def lower_third_geometry(width: int, height: int, letterbox_bar: int = 0) -> dic
     scale = min(width, height) / 720.0
     pill_h = int(round(42 * scale))
     x0 = int(round(42 * scale))
-    bar = max(0, int(letterbox_bar))
-    if bar > 0:
-        clearance = max(int(round(height * 0.045)), int(round(36 * scale)))
-        bottom_margin = bar + clearance
+    letterboxed = bool(letterbox_bar and letterbox_bar > 0)
+    bar = letterbox_bar_height(width, height) if letterboxed else 0
+    if letterboxed:
+        # box_y + box_h must stay strictly above height - bar_h - max(36, 4% of height)
+        _, safe_bottom = letterbox_safe_window(width, height, bar)
+        y1 = safe_bottom - 2
+        y0 = max(bar + letterbox_safe_margin(height), y1 - pill_h)
+        bottom_margin = height - (y0 + pill_h)
     else:
         bottom_margin = int(round(42 * scale))
-    y1 = height - bottom_margin
-    y0 = max(bar + int(round(12 * scale)), y1 - pill_h)
+        y1 = height - bottom_margin
+        y0 = y1 - pill_h
+
     return {
         "x0": x0,
         "y0": y0,
@@ -282,14 +341,6 @@ def grade_for_intensity(theme: dict[str, Any], intensity: str | None) -> str:
     return base
 
 
-def letterbox_bar_height(width: int, height: int, ratio: float = 2.35) -> int:
-    """Height of each black bar that turns the frame into a 2.35:1 cinema window (even number)."""
-    window = width / ratio
-    bar = int(round((height - window) / 2.0))
-    bar -= bar % 2
-    return max(0, bar)
-
-
 def letterbox_filter(bar: int) -> str:
     return (
         f"drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,"
@@ -311,7 +362,7 @@ def _render_card_clip(
     fade_out_st = max(0.2, duration_s - 0.55)
     vf = (
         f"scale={width}:{height},"
-        f"zoompan=z='1+0.035*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={FPS},"
+        f"zoompan=z='1+{CARD_ZOOM_MAX - 1.0:.3f}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={FPS},"
         f"fade=t=in:st=0:d=0.55,fade=t=out:st={fade_out_st:.2f}:d=0.50,"
         + (f"{letterbox_filter(letterbox_bar)}," if letterbox_bar > 0 else "")
         + "format=yuv420p"
@@ -752,9 +803,9 @@ def render_studio_film(
     prev_key: str | None = None
     chapter_seq = 0
     for idx, shot in enumerate(active_shots):
-        ch_id = str(shot.get("chapter_id") or shot.get("chapter_label") or "")
-        if not ch_id:
+        if not (str(shot.get("chapter_label") or "").strip() or str(shot.get("chapter_id") or "").strip()):
             continue
+        ch_id = chapter_key(shot)
         if ch_id != prev_key:
             prev_key = ch_id
             chapter_seq += 1
