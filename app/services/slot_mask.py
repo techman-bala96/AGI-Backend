@@ -75,10 +75,17 @@ def point_in_polygon(x: float, y: float, points: Iterable[Point], margin: float 
 
 
 def body_points(face: tuple[float, float, float, float], width: int, height: int) -> list[Point]:
-    """Hair crown, ears, shoulders and hands. The crown is kept even when it is above the frame."""
+    """Hair crown, ears, shoulders and hands.
+
+    Only treat a head as cut off by the photo when the detected face box itself
+    leaves the frame; when y >= 0, clamp the heuristic hair-crown estimate to
+    0.0 so people standing near the top of a 16:9 frame still get full-cover
+    framing instead of falsely failing mask checks.
+    """
     x, y, w, h = face
     cx = x + w / 2
-    crown = (cx, y - 0.6 * h)
+    crown_y = max(0.0, y - 0.55 * h) if y >= 0 else y - 0.55 * h
+    crown = (cx, crown_y)
     ears = [(x - 0.12 * w, y + 0.45 * h), (x + w + 0.12 * w, y + 0.45 * h)]
     shoulders = [(cx - 0.55 * w, y + h + 0.22 * h), (cx + 0.55 * w, y + h + 0.22 * h)]
     chin = (cx, y + h)
@@ -148,7 +155,20 @@ def people_inside_mask(
                 or (cx + cw >= width - 0.5 and u > 1 - headroom)
                 or (cy + ch >= height - 0.5 and v > 1 - headroom)
             )
-            if not _inside_visible(u, v, poly, parts, 0.0 if at_photo_edge else headroom):
+            # PSD contour polygons often sit ~0.5-1% inside [0, 1]. When the crop
+            # already reaches the photo's own edge, nudge points at that edge inward
+            # by a tiny contour tolerance so full-cover crops are not rejected.
+            edge_eps = 0.015
+            tu, tv = u, v
+            if cx <= 0.5 and tu < edge_eps:
+                tu = edge_eps
+            if cx + cw >= width - 0.5 and tu > 1.0 - edge_eps:
+                tu = 1.0 - edge_eps
+            if cy <= 0.5 and tv < edge_eps:
+                tv = edge_eps
+            if cy + ch >= height - 0.5 and tv > 1.0 - edge_eps:
+                tv = 1.0 - edge_eps
+            if not _inside_visible(tu, tv, poly, parts, 0.0 if at_photo_edge else headroom):
                 return "a head or hand falls outside the visible mask"
     return None
 

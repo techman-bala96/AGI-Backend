@@ -576,3 +576,70 @@ def test_per_sheet_visual_diversity_avoids_identical_histograms_and_repeats():
     # Sheet sh1 must NEVER contain both copies of group g1!
     sh1_groups = {"g1" if got[k].photo_id in ("p1", "p2") else "g2" for k in ("s1", "s2")}
     assert sh1_groups == {"g1", "g2"}
+
+
+def test_multi_face_wide_scene_keeps_full_cover_zoom_without_clipping():
+    from app.services.fill_assign import crop_zoom, fill_crop
+
+    # 3 people spanning left-to-right near top of a 16:9 photo (like kanya ritual):
+    # face y=90, h=160 has heuristic crown y-0.6*h < 0, but heads are inside the frame.
+    faces_3 = [
+        (261.0, 115.0, 88.0, 135.0),
+        (699.0, 157.0, 88.0, 125.0),
+        (922.0, 90.0, 95.0, 160.0),
+    ]
+    rect_psd = {"points": [[0.001, 0.003], [0.001, 0.997], [0.999, 0.997], [0.999, 0.003]]}
+    crop3 = fill_crop(1280, 720, faces_3, 1.793, rect_psd)
+    assert crop_zoom(1280, 720, crop3, 1.793) == 1.0
+    assert crop3[0] == 0.0 and crop3[2] == 1280.0
+
+    # 2 people near opposite edges of a wide ritual slot (like Iyer + groom at homam):
+    faces_2 = [
+        (195.0, 77.0, 106.0, 154.0),
+        (938.0, 90.0, 99.0, 136.0),
+    ]
+    notch_psd = {
+        "points": [
+            [0.001, 0.002], [0.001, 0.998], [0.078, 0.998], [0.079, 0.647],
+            [0.498, 0.647], [0.499, 0.998], [0.508, 0.998], [0.509, 0.647],
+            [0.856, 0.647], [0.858, 0.998], [0.999, 0.998], [0.999, 0.002],
+        ]
+    }
+    crop2 = fill_crop(1280, 720, faces_2, 2.893, notch_psd)
+    assert crop_zoom(1280, 720, crop2, 2.893) == 1.0
+    assert crop2[0] == 0.0 and crop2[2] == 1280.0
+
+    # Couple with high faces in a slot whose PSD contour sits at v=0.009:
+    faces_walk = [
+        (428.0, 60.0, 76.0, 98.0),
+        (801.0, 101.0, 71.0, 90.0),
+    ]
+    inset_psd = {"points": [[0.002, 0.009], [0.002, 0.996], [0.999, 0.996], [0.999, 0.009]]}
+    crop_w = fill_crop(1280, 720, faces_walk, 2.013, inset_psd)
+    assert crop_zoom(1280, 720, crop_w, 2.013) == 1.0
+    assert crop_w[0] == 0.0 and crop_w[2] == 1280.0
+
+
+def test_zero_cross_sheet_repeats_when_enough_distinct_photos_exist():
+    from app.services.fill_assign import offer_spare_frames
+
+    # 4 required slots across 2 sheets, 4 distinct photos + 2 near-duplicate culled copies.
+    slots = [
+        SlotIn(id=f"s{i}", sheet="A" if i < 2 else "B", aspect=1.5, min_count=0, max_count=5)
+        for i in range(4)
+    ]
+    photos = [
+        PhotoIn(id=f"p{i}", group=f"g{i}", width=1280, height=720)
+        for i in range(4)
+    ] + [
+        PhotoIn(id="dup0", group="g0", culled=True, width=1280, height=720),
+        PhotoIn(id="dup1", group="g1", culled=True, width=1280, height=720),
+    ]
+    offered = offer_spare_frames(slots, photos, set())
+    placed = assign(slots, offered)
+    used_ids = [p.photo_id for p in placed if p.photo_id]
+    group_by_id = {p.id: p.group for p in photos}
+    used_groups = [group_by_id[pid] for pid in used_ids]
+    assert len(used_ids) == 4
+    assert len(set(used_ids)) == 4
+    assert len(set(used_groups)) == 4  # zero repeats across ANY sheets

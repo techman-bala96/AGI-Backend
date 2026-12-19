@@ -263,7 +263,9 @@ def cover_crop(
     y1 = max(f[1] + f[3] for f in faces)
     head = max(f[3] for f in faces)
     polygon = mask_points if mask_points and len(mask_points) >= 3 else None
-    for scale in (1.0, 0.94, 0.88, 0.8, 0.72):
+    wide_multi = len(faces) >= 2 and (x1 - x0) / max(1.0, float(width)) > 0.40
+    scales = (1.0,) if wide_multi else (1.0, 0.94, 0.88, 0.8, 0.72)
+    for scale in scales:
         cw, ch = full_w * scale, full_h * scale
         cx = (x0 + x1) / 2
         mid = min(max(0.0, cx - cw / 2), width - cw)
@@ -334,10 +336,13 @@ def fill_crop(
     w, h = max(1, int(width)), max(1, int(height))
     crop = cover_crop(w, h, faces, aspect, points, parts)
     if crop is None and (points or parts) and faces:
-        crop = mask_safe_crop(w, h, faces, aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
-    if crop is None and faces:
-        box = protected_box(w, h, faces)
-        crop = crop_containing(w, h, box, aspect) if box else None
+        x0 = min(f[0] for f in faces)
+        x1 = max(f[0] + f[2] for f in faces)
+        wide_multi = len(faces) >= 2 and (x1 - x0) / max(1.0, float(w)) > 0.40
+        if not wide_multi:
+            cand = mask_safe_crop(w, h, faces, aspect, points or [[0, 0], [1, 0], [1, 1], [0, 1]], parts)
+            if cand is not None and crop_zoom(w, h, cand, aspect) >= 0.72:
+                crop = cand
     if crop is None:
         crop = least_bad_crop(w, h, faces, aspect)
     return crop
@@ -726,8 +731,27 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
     if photo.face_boxes and photo.width > 1 and photo.height > 1:
         # Framing like the golden output: a loose crop that shows the whole photo
         # wins over a tight zoom on one face (which cuts hair and looks pixelated).
-        zoom = crop_zoom(photo.width, photo.height, fill_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, slot.mask), slot.aspect)
-        score += 60 * zoom - (90 if zoom < 0.5 else 0)
+        # Also penalise slots whose crop clips any detected face (e.g. a multi-height
+        # group squeezed into a thin horizontal strip).
+        fc = fill_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, slot.mask)
+        zoom = crop_zoom(photo.width, photo.height, fc, slot.aspect)
+        fx, fy, fw, fh = fc
+        head = max(f[3] for f in photo.face_boxes)
+        primary = [f for f in photo.face_boxes if f[3] >= 0.65 * head] or photo.face_boxes
+        x0 = min(f[0] for f in primary)
+        y0 = min(f[1] for f in primary)
+        x1 = max(f[0] + f[2] for f in primary)
+        y1 = max(f[1] + f[3] for f in primary)
+        faces_clipped = (
+            fx > x0 + 1.0
+            or fx + fw < x1 - 1.0
+            or fy > max(0.0, y0 - 0.15 * head) + 1.0
+            or fy + fh < min(float(photo.height), y1 + 0.15 * head) - 1.0
+        )
+        if faces_clipped:
+            score -= 90
+        else:
+            score += 60 * zoom - (90 if zoom < 0.5 else 0)
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:
