@@ -748,3 +748,57 @@ def test_panoramic_capsule_even_in_least_bad_fallback_avoids_head_clipping():
     )
     placed = by_id(assign([capsule], [clipping, clean_spare]))
     assert placed["cap2"].photo_id == "clean_spare"
+
+
+def test_five_couple_capsules_place_five_distinct_photos_including_fire_couple_with_bg_face():
+    from app.services.fill_assign import fill_crop, image_gate
+    from app.services.slot_mask import head_chin_clearance
+
+    capsule_mask = {
+        "kind": "polygon",
+        "points": [
+            [0.06, 0.0], [1.0, 0.0], [1.0, 1.0], [0.06, 1.0],
+            [0.02, 0.85], [0.0, 0.5], [0.02, 0.15],
+        ],
+    }
+    slots = [
+        SlotIn(id="c1", sheet="S4", required={"bride", "groom"}, min_count=2, max_count=2, aspect=5.34, mask=capsule_mask, allow_uncovered=True, series="couple", order=0),
+        SlotIn(id="c2", sheet="S4", required={"bride", "groom"}, min_count=2, max_count=2, aspect=5.92, mask=capsule_mask, allow_uncovered=True, series="saptapadi", order=1),
+        SlotIn(id="c4", sheet="S4", required={"bride", "groom"}, min_count=2, max_count=2, aspect=6.13, mask=capsule_mask, allow_uncovered=True, series="couple", order=2),
+        SlotIn(id="c5", sheet="S4", required={"bride", "groom"}, min_count=2, max_count=2, aspect=4.86, mask=capsule_mask, allow_uncovered=True, series="couple", order=3),
+        SlotIn(id="c6", sheet="S4", required={"bride", "groom"}, min_count=2, max_count=2, aspect=4.16, mask=capsule_mask, allow_uncovered=True, series="couple", order=4),
+    ]
+    # 5 distinct clean couple photos (including a fire/homam couple with a tiny background face)
+    # plus a duplicate copy of wide_1 to verify zero same-sheet repeats.
+    fire_couple = PhotoIn(
+        id="fire_couple", group="fire_couple", people={"bride", "groom"},
+        face_boxes=[(907.0, 94.0, 61.0, 77.0), (279.0, 54.0, 67.0, 84.0), (158.0, 419.0, 35.0, 47.0)],
+        width=1280, height=720, quality=0.85, shot_type="couple", series="saptapadi",
+    )
+    photos = [
+        PhotoIn(id="wide_1", group="wide_1", people={"bride", "groom"}, face_boxes=[(696.0, 180.0, 80.0, 94.0), (506.0, 120.0, 84.0, 112.0)], width=1280, height=720, quality=0.85, shot_type="couple", series="couple"),
+        PhotoIn(id="wide_1_dup", group="wide_1", people={"bride", "groom"}, face_boxes=[(696.0, 180.0, 80.0, 94.0), (506.0, 120.0, 84.0, 112.0)], width=1280, height=720, quality=0.85, shot_type="couple", series="couple", spare=True),
+        fire_couple,
+        PhotoIn(id="walk", group="walk", people={"bride", "groom"}, face_boxes=[(507.0, 63.0, 54.0, 69.0), (684.0, 96.0, 51.0, 64.0)], width=1280, height=720, quality=0.85, shot_type="couple", series="couple"),
+        PhotoIn(id="turban", group="turban", people={"bride", "groom"}, face_boxes=[(473.0, 91.0, 106.0, 122.0), (701.0, 139.0, 96.0, 121.0)], width=1280, height=720, quality=0.85, shot_type="couple", series="couple"),
+        PhotoIn(id="floral", group="floral", people={"bride", "groom"}, face_boxes=[(801.0, 101.0, 71.0, 90.0), (428.0, 60.0, 76.0, 98.0)], width=1280, height=720, quality=0.85, shot_type="couple", series="saptapadi"),
+    ]
+    # Fire couple with tiny background face must pass image_gate for Capsule 2
+    assert image_gate(slots[1], fire_couple) is None
+
+    placed = by_id(assign(slots, photos))
+    group_by_id = {p.id: p.group for p in photos}
+    used_groups = [group_by_id[placed[s.id].photo_id] for s in slots if placed[s.id].photo_id]
+    assert len(used_groups) == 5
+    assert len(set(used_groups)) == 5  # 0 same-sheet repeats!
+    assert "fire_couple" in used_groups
+
+    # Verify primary faces of every placed photo have clean crown+chin clearance
+    photo_by_id = {p.id: p for p in photos}
+    for s in slots:
+        p = photo_by_id[placed[s.id].photo_id]
+        fc = fill_crop(p.width, p.height, p.face_boxes, s.aspect, s.mask)
+        head = max(f[3] for f in p.face_boxes)
+        prim = [f for f in p.face_boxes if f[3] >= 0.65 * head]
+        ok, sev = head_chin_clearance(prim, p.width, p.height, fc, capsule_mask["points"])
+        assert ok and sev == 0.0

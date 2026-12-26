@@ -239,6 +239,18 @@ def slot_kind(slot: SlotIn) -> str:
 PANORAMIC_ASPECT = 3.5
 
 
+def _primary_faces(
+    faces: list[tuple[float, float, float, float]],
+) -> list[tuple[float, float, float, float]]:
+    """Foreground subjects: faces at least 65% as tall as the largest face in the shot.
+    Preserves all main subjects in couples and groups while ignoring tiny distant
+    background faces or false-positive detections."""
+    if len(faces) <= 1:
+        return faces
+    head = max(f[3] for f in faces)
+    return [f for f in faces if f[3] >= 0.65 * head] or faces
+
+
 def _panoramic_fit_crop(
     width: int,
     height: int,
@@ -261,6 +273,7 @@ def _panoramic_fit_crop(
         full_w, full_h = float(width), width / aspect
     if not faces:
         return ((width - full_w) / 2, (height - full_h) / 2, full_w, full_h)
+    faces = _primary_faces(faces)
     x0 = min(f[0] for f in faces)
     x1 = max(f[0] + f[2] for f in faces)
     crown_top = min(max(0.0, f[1] - 0.42 * f[3]) for f in faces)
@@ -360,6 +373,8 @@ def least_bad_crop(
         cw, ch = float(width), width / aspect
     if not faces:
         return ((width - cw) / 2, (height - ch) / 2, cw, ch)
+    if aspect >= PANORAMIC_ASPECT:
+        faces = _primary_faces(faces)
     x0 = min(f[0] for f in faces)
     y0 = min(f[1] for f in faces)
     x1 = max(f[0] + f[2] for f in faces)
@@ -493,6 +508,47 @@ def spread_repeats(
                 if sk is not None:
                     chosen[sk] = pi
                 chosen[si] = qi
+                moved = True
+                break
+            # Fallback: 3-way rotation across three sheets (si <- sm <- sk <- si) when
+            # every 2-way swap is blocked by an existing group on the partner sheet.
+            best3: tuple[float, int, int, int] | None = None
+            for si in candidates:
+                pi = chosen[si]
+                here = slots[si].sheet
+                g_here = sheet_groups(here, si)
+                g_pi = group(pi)
+                for sk, pk in chosen.items():
+                    if sk == si or pk == empty_col or pk >= len(photos):
+                        continue
+                    sh_k = slots[sk].sheet
+                    if not sh_k or sh_k == here or cost[sk][pi] >= blocked:
+                        continue
+                    if g_pi in sheet_groups(sh_k, sk):
+                        continue
+                    g_pk = group(pk)
+                    for sm, pm in chosen.items():
+                        if sm in (si, sk) or pm == empty_col or pm >= len(photos):
+                            continue
+                        sh_m = slots[sm].sheet
+                        if not sh_m or sh_m in (here, sh_k):
+                            continue
+                        if cost[sm][pk] >= blocked or cost[si][pm] >= blocked:
+                            continue
+                        if group(pm) in g_here or g_pk in sheet_groups(sh_m, sm):
+                            continue
+                        delta = (
+                            cost[si][pm] + cost[sk][pi] + cost[sm][pk]
+                            - cost[si][pi] - cost[sk][pk] - cost[sm][pm]
+                        )
+                        if best3 is None or delta < best3[0]:
+                            best3 = (delta, si, sk, sm)
+            if best3 is not None:
+                _delta, si, sk, sm = best3
+                pi, pk, pm = chosen[si], chosen[sk], chosen[sm]
+                chosen[sk] = pi
+                chosen[sm] = pk
+                chosen[si] = pm
                 moved = True
                 break
         if not moved:
@@ -702,7 +758,15 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
     if required and not covered and not slot.allow_uncovered:
         return None
     extras = present - required
-    count = max(len(present) + photo.unregistered_faces, len(photo.face_boxes))
+    if photo.face_boxes:
+        prim_boxes = _primary_faces(photo.face_boxes)
+        if len(prim_boxes) < len(photo.face_boxes):
+            # Ignore tiny distant background faces when counting foreground subjects.
+            count = max(len(present), len(prim_boxes))
+        else:
+            count = max(len(present) + photo.unregistered_faces, len(photo.face_boxes))
+    else:
+        count = len(present) + photo.unregistered_faces
     count_ok = slot.min_count <= count <= max(slot.max_count, len(required) or slot.max_count)
     # A group hole (room for more people than it names) may show other registered
     # people too, e.g. the bride in a family group, as long as the head count fits.
@@ -817,7 +881,7 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
             smask = slot.mask if isinstance(slot.mask, dict) else {}
             spoints = smask.get("points") if isinstance(smask.get("points"), list) else None
             sparts = smask.get("parts") if isinstance(smask.get("parts"), list) else None
-            pano_faces = [f for f in photo.face_boxes if f[3] >= 0.55 * head] or photo.face_boxes
+            pano_faces = _primary_faces(photo.face_boxes)
             ok, sev = head_chin_clearance(pano_faces, photo.width, photo.height, fc, spoints, parts=sparts)
             if not ok:
                 score -= 480.0 + 300.0 * min(1.0, sev)
