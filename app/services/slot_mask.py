@@ -125,6 +125,95 @@ def crop_to_slot(px: float, py: float, crop: tuple[float, float, float, float]) 
     return ((px - x) / w, (py - y) / h)
 
 
+def head_chin_points(
+    face: tuple[float, float, float, float],
+    width: int,
+    height: int,
+    *,
+    crown_factor: float = 0.42,
+    chin_factor: float = 0.12,
+) -> list[Point]:
+    """Portrait clearance points that must never be clipped: hair crown, upper-head
+    sides, ears, chin, and upper neck just below the chin."""
+    x, y, w, h = face
+    cx = x + w / 2
+    crown_y = max(0.0, y - crown_factor * h) if y >= 0 else y - crown_factor * h
+    chin_y = min(float(height), y + h + chin_factor * h)
+    raw = [
+        (cx, crown_y),
+        (x, max(0.0, y - 0.20 * h) if y >= 0 else y - 0.20 * h),
+        (x + w, max(0.0, y - 0.20 * h) if y >= 0 else y - 0.20 * h),
+        (x - 0.08 * w, y + 0.45 * h),
+        (x + w + 0.08 * w, y + 0.45 * h),
+        (cx, chin_y),
+        (x + 0.20 * w, y + h),
+        (x + 0.80 * w, y + h),
+    ]
+    pts: list[Point] = []
+    for px, py in raw:
+        px = min(max(0.0, px), float(width)) if (0 <= x and x + w <= width) else px
+        pts.append((px, py))
+    return pts
+
+
+def head_chin_clearance(
+    faces: list[tuple[float, float, float, float]],
+    width: int,
+    height: int,
+    crop: tuple[float, float, float, float],
+    mask_points: list[list[float]] | None,
+    *,
+    margin: float = 0.02,
+    parts: list[dict] | None = None,
+    crown_factor: float = 0.42,
+    chin_factor: float = 0.12,
+) -> tuple[bool, float]:
+    """Check whether every face's hair crown, ears, and chin/upper-neck sit cleanly
+    inside both the crop rectangle and the slot's visible mask polygon.
+
+    Returns (ok, severity) where severity == 0.0 when ok and > 0.0 (normalised
+    overflow fraction) when any crown, ear, or chin is clipped.
+    """
+    poly = [(p[0], p[1]) for p in (mask_points or [])]
+    if not parts and len(poly) < 3:
+        poly = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    cx, cy, cw, ch = crop
+    if cw <= 0 or ch <= 0:
+        return (False, 1.0)
+    worst = 0.0
+    edge_eps = 0.015
+    for face in faces:
+        for px, py in head_chin_points(face, width, height, crown_factor=crown_factor, chin_factor=chin_factor):
+            if py < 0 or px < 0 or px > width:
+                worst = max(worst, 0.25)
+                continue
+            u, v = crop_to_slot(px, py, crop)
+            over = max(0.0, -u, u - 1.0, -v, v - 1.0)
+            if over > 0.005:
+                worst = max(worst, over)
+                continue
+            at_photo_edge = (
+                (cy <= 0.5 and v < margin)
+                or (cx <= 0.5 and u < margin)
+                or (cx + cw >= width - 0.5 and u > 1 - margin)
+                or (cy + ch >= height - 0.5 and v > 1 - margin)
+            )
+            tu, tv = u, v
+            if cx <= 0.5 and tu < edge_eps:
+                tu = edge_eps
+            if cx + cw >= width - 0.5 and tu > 1.0 - edge_eps:
+                tu = 1.0 - edge_eps
+            if cy <= 0.5 and tv < edge_eps:
+                tv = edge_eps
+            if cy + ch >= height - 0.5 and tv > 1.0 - edge_eps:
+                tv = 1.0 - edge_eps
+            if not _inside_visible(tu, tv, poly, parts, 0.0 if at_photo_edge else margin):
+                # Measure vertical or horizontal proximity to edge when clipped by polygon/margin
+                edge_gap = max(0.0, margin - v, v - (1.0 - margin), margin - u, u - (1.0 - margin))
+                worst = max(worst, max(0.05, edge_gap))
+    return (worst == 0.0, worst)
+
+
 def people_inside_mask(
     faces: list[tuple[float, float, float, float]],
     width: int,

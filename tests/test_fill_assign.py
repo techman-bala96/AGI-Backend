@@ -643,3 +643,108 @@ def test_zero_cross_sheet_repeats_when_enough_distinct_photos_exist():
     assert len(used_ids) == 4
     assert len(set(used_ids)) == 4
     assert len(set(used_groups)) == 4  # zero repeats across ANY sheets
+
+
+def test_panoramic_capsule_rejects_staggered_head_clipping_and_prefers_clean_couple():
+    from app.services.fill_assign import fill_crop, image_gate
+    from app.services.slot_mask import head_chin_clearance
+
+    # Ultra-thin capsule slot (aspect ~5.34, rounded pill left end)
+    capsule_mask = {
+        "kind": "polygon",
+        "points": [
+            [0.08, 0.0], [1.0, 0.0], [1.0, 1.0], [0.08, 1.0],
+            [0.03, 0.88], [0.0, 0.5], [0.03, 0.12],
+        ],
+    }
+    capsule = SlotIn(
+        id="cap1",
+        required={"bride", "groom"},
+        names={"bride": "Priya", "groom": "Arun"},
+        min_count=2,
+        max_count=2,
+        aspect=5.34,
+        mask=capsule_mask,
+        allow_uncovered=True,
+        series="couple",
+    )
+    # 3-person staggered-height photo (tallest crown to lowest chin = ~38.5% > 33.3% capsule slice)
+    staggered = PhotoIn(
+        id="staggered",
+        people={"bride", "mother", "father"},
+        face_boxes=[
+            (261.0, 115.0, 88.0, 135.0),
+            (699.0, 157.0, 88.0, 125.0),
+            (922.0, 90.0, 95.0, 160.0),
+        ],
+        width=1280,
+        height=720,
+        quality=0.95,
+        shot_type="group",
+        series="kanya",
+    )
+    # Clean wide couple photo (crown-to-chin = ~29.6% < 33.3% capsule slice)
+    clean_couple = PhotoIn(
+        id="clean_couple",
+        people={"bride", "groom"},
+        face_boxes=[
+            (460.0, 140.0, 92.0, 110.0),
+            (720.0, 165.0, 86.0, 105.0),
+        ],
+        width=1280,
+        height=720,
+        quality=0.80,
+        shot_type="couple",
+        series="couple",
+    )
+    # Staggered photo must fail image_gate for the capsule; clean couple must pass!
+    assert image_gate(capsule, staggered) is not None
+    assert image_gate(capsule, clean_couple) is None
+
+    # Clean couple's fill_crop must achieve full crown+chin clearance inside the capsule mask
+    fc = fill_crop(clean_couple.width, clean_couple.height, clean_couple.face_boxes, capsule.aspect, capsule.mask)
+    ok, sev = head_chin_clearance(clean_couple.face_boxes, clean_couple.width, clean_couple.height, fc, capsule_mask["points"])
+    assert ok and sev == 0.0
+
+    # Even if staggered photo had higher quality or spare advantage, assign() picks clean_couple
+    placed = by_id(assign([capsule], [staggered, clean_couple]))
+    assert placed["cap1"].photo_id == "clean_couple"
+
+
+def test_panoramic_capsule_even_in_least_bad_fallback_avoids_head_clipping():
+    # Even when clean photo is a spare (+SPARE_PENALTY) and lacks exact series match,
+    # a head-clipping photo in a panoramic capsule must still lose to a clean-fitting photo.
+    capsule = SlotIn(
+        id="cap2",
+        required={"bride", "groom"},
+        names={"bride": "Priya", "groom": "Arun"},
+        min_count=2,
+        max_count=2,
+        aspect=5.92,
+        mask={"kind": "polygon", "points": [[0.05, 0.0], [1.0, 0.0], [1.0, 1.0], [0.05, 1.0], [0.0, 0.5]]},
+        allow_uncovered=True,
+        series="saptapadi",
+    )
+    clipping = PhotoIn(
+        id="clipping",
+        people={"bride", "groom"},
+        face_boxes=[(400.0, 100.0, 130.0, 180.0), (700.0, 180.0, 130.0, 180.0)],
+        width=1280,
+        height=720,
+        quality=0.95,
+        shot_type="couple",
+        series="saptapadi",
+    )
+    clean_spare = PhotoIn(
+        id="clean_spare",
+        people={"bride", "groom"},
+        face_boxes=[(420.0, 200.0, 72.0, 88.0), (760.0, 210.0, 70.0, 86.0)],
+        width=1280,
+        height=720,
+        quality=0.75,
+        shot_type="couple",
+        series="couple",
+        spare=True,
+    )
+    placed = by_id(assign([capsule], [clipping, clean_spare]))
+    assert placed["cap2"].photo_id == "clean_spare"

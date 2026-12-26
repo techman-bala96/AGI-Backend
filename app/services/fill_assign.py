@@ -236,6 +236,62 @@ def slot_kind(slot: SlotIn) -> str:
 
 
 
+PANORAMIC_ASPECT = 3.5
+
+
+def _panoramic_fit_crop(
+    width: int,
+    height: int,
+    faces: list[tuple[float, float, float, float]],
+    aspect: float,
+    mask_points: list | None = None,
+    parts: list | None = None,
+) -> tuple[float, float, float, float] | None:
+    """For ultra-thin panoramic / capsule slots (aspect >= PANORAMIC_ASPECT), find a
+    cover crop where every face's hair crown, ears, and chin/upper-neck sit cleanly
+    inside the slot's actual visible mask polygon. Returns None if any head or chin
+    would be clipped."""
+    from .slot_mask import head_chin_clearance
+
+    if width <= 0 or height <= 0 or aspect <= 0:
+        return None
+    if width / height > aspect:
+        full_w, full_h = height * aspect, float(height)
+    else:
+        full_w, full_h = float(width), width / aspect
+    if not faces:
+        return ((width - full_w) / 2, (height - full_h) / 2, full_w, full_h)
+    x0 = min(f[0] for f in faces)
+    x1 = max(f[0] + f[2] for f in faces)
+    crown_top = min(max(0.0, f[1] - 0.42 * f[3]) for f in faces)
+    chin_bot = max(min(float(height), f[1] + f[3] + 0.12 * f[3]) for f in faces)
+    y0 = min(f[1] for f in faces)
+    y1 = max(f[1] + f[3] for f in faces)
+    head = max(f[3] for f in faces)
+    poly = mask_points if mask_points and len(mask_points) >= 3 else [[0, 0], [1, 0], [1, 1], [0, 1]]
+    wide_multi = len(faces) >= 2 and (x1 - x0) / max(1.0, float(width)) > 0.40
+    scales = (1.0,) if wide_multi else (1.0, 0.94, 0.88)
+    for scale in scales:
+        cw, ch = full_w * scale, full_h * scale
+        if chin_bot - crown_top > ch * 0.985:
+            continue
+        cx = (x0 + x1) / 2
+        mid = min(max(0.0, cx - cw / 2), width - cw)
+        xs = sorted({round(mid, 3)} | {round((width - cw) * i / 8, 3) for i in range(9)}, key=lambda v: abs(v - mid))
+        cys = [
+            (crown_top + chin_bot) / 2,
+            (y0 + y1) / 2,
+            y0 - 0.45 * head + ch / 2,
+        ]
+        for cy in cys:
+            y = min(max(0.0, cy - ch / 2), height - ch)
+            for x in xs:
+                ok, _sev = head_chin_clearance(faces, width, height, (x, y, cw, ch), poly, parts=parts)
+                if ok:
+                    return (x, y, cw, ch)
+    return None
+
+
 def cover_crop(
     width: int,
     height: int,
@@ -280,6 +336,8 @@ def cover_crop(
                 if (polygon or parts) and people_inside_mask(faces, width, height, (x, y, cw, ch), polygon or [[0, 0], [1, 0], [1, 1], [0, 1]], parts=parts) is not None:
                     continue
                 return (x, y, cw, ch)
+    if aspect >= PANORAMIC_ASPECT:
+        return _panoramic_fit_crop(width, height, faces, aspect, mask_points, parts)
     return None
 
 def least_bad_crop(
@@ -308,9 +366,13 @@ def least_bad_crop(
     y1 = max(f[1] + f[3] for f in faces)
     head = max(f[3] for f in faces)
     x = min(max(0.0, (x0 + x1) / 2 - cw / 2), width - cw)
+    crown_top = min(max(0.0, f[1] - 0.42 * f[3]) for f in faces)
+    chin_bot = max(min(float(height), f[1] + f[3] + 0.12 * f[3]) for f in faces)
     top = y0 - 0.45 * head
-    # Keep the faces' middle in view when the strip is tall enough for all of them.
-    if y1 - top <= ch:
+    # Keep crowns and chins balanced when the strip is tall enough for all of them.
+    if chin_bot - crown_top <= ch:
+        y = (crown_top + chin_bot) / 2 - ch / 2
+    elif y1 - top <= ch:
         y = top - max(0.0, (ch - (y1 - top)) * 0.25)
     else:
         y = top
@@ -572,23 +634,30 @@ def image_gate(slot: SlotIn, photo: PhotoIn) -> str | None:
     for x, y, w, h in photo.face_boxes:
         if y <= 1 or x <= 1 or (y + h) >= photo.height - 1 or (x + w) >= photo.width - 1:
             return "a face is already cut by the photo edge"
-    if not crop_fits(photo, slot.aspect):
-        return "the slot crop would cut a head"
     mask = slot.mask or {}
     points = mask.get("points") if isinstance(mask, dict) else None
     parts = mask.get("parts") if isinstance(mask, dict) and isinstance(mask.get("parts"), list) else None
+    ring = points or [[0, 0], [1, 0], [1, 1], [0, 1]]
+    if slot.aspect >= PANORAMIC_ASPECT and photo.face_boxes:
+        if _panoramic_fit_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts) is None:
+            return "the slot crop would cut a head"
+    else:
+        if not crop_fits(photo, slot.aspect):
+            return "the slot crop would cut a head"
     if points or parts:
         from .slot_mask import composition_suits, face_on_seam, shared_seams
 
         suit = composition_suits(str(mask.get("kind") or ""), len(photo.face_boxes) or len(photo.people), ratio)
         if suit:
             return suit
-        ring = points or [[0, 0], [1, 0], [1, 1], [0, 1]]
-        if photo.face_boxes and mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts) is None:
-            return "a head or hand falls outside the visible mask"
-        if parts and photo.face_boxes:
-            crop = mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts)
-            if crop and face_on_seam(photo.face_boxes, crop, shared_seams(parts)):
+        if photo.face_boxes:
+            if slot.aspect >= PANORAMIC_ASPECT:
+                crop = _panoramic_fit_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts)
+            else:
+                crop = mask_safe_crop(photo.width, photo.height, photo.face_boxes, slot.aspect, ring, parts)
+            if crop is None:
+                return "a head or hand falls outside the visible mask"
+            if parts and face_on_seam(photo.face_boxes, crop, shared_seams(parts)):
                 return "a face sits on the seam between joined slots"
     if slot.content in ("building", "decor", "detail") and (photo.face_boxes or photo.people):
         return "this slot is for the place or an object, not a person"
@@ -742,16 +811,29 @@ def _score(slot: SlotIn, photo: PhotoIn, gate: bool = True) -> tuple[float, str,
         y0 = min(f[1] for f in primary)
         x1 = max(f[0] + f[2] for f in primary)
         y1 = max(f[1] + f[3] for f in primary)
-        faces_clipped = (
-            fx > x0 + 1.0
-            or fx + fw < x1 - 1.0
-            or fy > max(0.0, y0 - 0.15 * head) + 1.0
-            or fy + fh < min(float(photo.height), y1 + 0.15 * head) - 1.0
-        )
-        if faces_clipped:
-            score -= 90
+        if slot.aspect >= PANORAMIC_ASPECT:
+            from .slot_mask import head_chin_clearance
+
+            smask = slot.mask if isinstance(slot.mask, dict) else {}
+            spoints = smask.get("points") if isinstance(smask.get("points"), list) else None
+            sparts = smask.get("parts") if isinstance(smask.get("parts"), list) else None
+            pano_faces = [f for f in photo.face_boxes if f[3] >= 0.55 * head] or photo.face_boxes
+            ok, sev = head_chin_clearance(pano_faces, photo.width, photo.height, fc, spoints, parts=sparts)
+            if not ok:
+                score -= 480.0 + 300.0 * min(1.0, sev)
+            else:
+                score += 60 * zoom - (90 if zoom < 0.5 else 0)
         else:
-            score += 60 * zoom - (90 if zoom < 0.5 else 0)
+            faces_clipped = (
+                fx > x0 + 1.0
+                or fx + fw < x1 - 1.0
+                or fy > max(0.0, y0 - 0.15 * head) + 1.0
+                or fy + fh < min(float(photo.height), y1 + 0.15 * head) - 1.0
+            )
+            if faces_clipped:
+                score -= 90
+            else:
+                score += 60 * zoom - (90 if zoom < 0.5 else 0)
     if photo.unregistered_faces and photo.unregistered_faces >= max(1, len(present)):
         score -= 35
     if not photo.event_ok:

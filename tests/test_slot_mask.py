@@ -143,3 +143,25 @@ def test_points_outside_a_diamond_fail_even_inside_the_box():
     assert reason
     centre = people_inside_mask([(420, 380, 160, 180)], 1000, 1000, crop, diamond_mask()["points"])
     assert centre is None
+
+
+def test_head_chin_clearance_detects_vertical_and_rounded_capsule_clipping():
+    from app.services.slot_mask import head_chin_clearance
+
+    capsule = [
+        [0.08, 0.0], [1.0, 0.0], [1.0, 1.0], [0.08, 1.0],
+        [0.03, 0.88], [0.0, 0.5], [0.03, 0.12],
+    ]
+    # Clean couple inside a 5.34:1 panoramic slice (1280x240)
+    clean_faces = [(460.0, 140.0, 92.0, 110.0), (720.0, 165.0, 86.0, 105.0)]
+    ok, sev = head_chin_clearance(clean_faces, 1280, 720, (0.0, 75.0, 1280.0, 240.0), capsule)
+    assert ok and sev == 0.0
+
+    # Staggered 3-person faces whose crown-to-chin span (~274 px) overflows 240 px slice
+    staggered = [
+        (261.0, 115.0, 88.0, 135.0),
+        (699.0, 157.0, 88.0, 125.0),
+        (922.0, 90.0, 95.0, 160.0),
+    ]
+    ok2, sev2 = head_chin_clearance(staggered, 1280, 720, (0.0, 40.0, 1280.0, 240.0), capsule)
+    assert not ok2 and sev2 > 0.0
