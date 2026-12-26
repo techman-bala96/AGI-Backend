@@ -3,7 +3,7 @@ Albums API — HTTP only; AlbumCrudService + AlbumWorkflowService own use-cases 
 """
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
@@ -147,6 +147,8 @@ class IdentityResponse(BaseModel):
     has_centroid: bool
     sample_image_ids: Optional[list] = None
     crop_previews: Optional[list] = None
+    has_photo: bool = False
+    photo_preview: Optional[str] = None
 
 
 class SampleUploadUrlRequest(BaseModel):
@@ -175,7 +177,47 @@ def _identity_response(ident, label: str | None = None) -> IdentityResponse:
         has_centroid=ident.face_embeddings_avg is not None,
         sample_image_ids=ident.sample_image_ids,
         crop_previews=ident.crop_previews,
+        has_photo=_reference_photo(ident) is not None,
+        photo_preview=_reference_preview(ident),
     )
+
+
+def _reference_photo(ident) -> dict | None:
+    """The reference photo saved for an object or place, if there is one."""
+    for item in ident.crop_previews or []:
+        if isinstance(item, dict) and item.get("kind") == "reference_photo" and item.get("key"):
+            return item
+    return None
+
+
+def _reference_preview(ident) -> str | None:
+    item = _reference_photo(ident)
+    return item.get("preview_url") if item else None
+
+
+def _make_reference_preview(data: bytes) -> tuple[bytes, str]:
+    """Upright JPEG copy of the photo plus a small thumbnail as a data URL."""
+    import base64
+    import io
+
+    import cv2
+    from PIL import Image as PILImage
+
+    from ...services.face_detect import decode_photo
+
+    image = decode_photo(data)
+    if image is None:
+        raise HTTPException(status_code=400, detail="This file is not a photo that can be read. Use a JPG or PNG.")
+    rgb = PILImage.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+    full = rgb.copy()
+    full.thumbnail((1600, 1600))
+    buf = io.BytesIO()
+    full.save(buf, "JPEG", quality=88)
+    thumb = rgb.copy()
+    thumb.thumbnail((192, 192))
+    tbuf = io.BytesIO()
+    thumb.save(tbuf, "JPEG", quality=80)
+    return buf.getvalue(), "data:image/jpeg;base64," + base64.b64encode(tbuf.getvalue()).decode("ascii")
 
 
 @router.post("/{album_id}/identities", response_model=IdentityResponse)
@@ -272,9 +314,126 @@ async def delete_identity(
                 values = getattr(rule, field)
                 if values and identity_id in values:
                     setattr(rule, field, [v for v in values if v != identity_id])
+    ref = _reference_photo(ident)
     await db.execute(sql_delete(IdentityRegistration).where(IdentityRegistration.id == identity_id))
     await db.commit()
+    if ref:
+        _delete_stored(ref["key"])
     return {"message": "Registration removed", "identity_id": identity_id}
+
+
+async def _owned_identity(db: AsyncSession, album_id: int, identity_id: int, current_user):
+    from sqlalchemy import select
+
+    from ...models.models import IdentityRegistration
+    from ..album_access import owned_album
+
+    await owned_album(db, album_id, current_user)
+    ident = (
+        await db.execute(
+            select(IdentityRegistration).where(
+                IdentityRegistration.id == identity_id,
+                IdentityRegistration.album_id == album_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ident is None:
+        raise HTTPException(status_code=404, detail="This item is not registered in this album")
+    return ident
+
+
+def _delete_stored(key: str) -> None:
+    from ...services.storage import storage_service
+
+    try:
+        if storage_service.mode == "s3" and storage_service.s3 is not None:
+            storage_service.s3.delete_object(Bucket=storage_service.bucket_name, Key=key)
+        path = storage_service.local_path(key)
+        if path is not None:
+            path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+@router.post("/{album_id}/identities/{identity_id}/photo", response_model=IdentityResponse)
+async def upload_identity_photo(
+    album_id: int,
+    identity_id: int,
+    current_user: CurrentUser,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save a reference photo for a registered object or place (stage, mandapam, decor, venue...).
+
+    The photo is kept in storage; its key and a small thumbnail are recorded on the
+    registration in the existing crop_previews JSON column, so no schema change is
+    needed. Uploading again replaces the earlier photo. No face embedding is made.
+    """
+    import uuid
+
+    from starlette.concurrency import run_in_threadpool
+
+    from ...services.storage import storage_service
+
+    ident = await _owned_identity(db, album_id, identity_id, current_user)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="The photo is empty.")
+    if len(data) > 40 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="This photo is too large. Use a photo under 40 MB.")
+    jpeg, preview = await run_in_threadpool(_make_reference_preview, data)
+    key = f"identity-samples/{album_id}/{identity_id}/reference-{uuid.uuid4().hex}.jpg"
+    await run_in_threadpool(storage_service.put_bytes, jpeg, key, "image/jpeg")
+    old = _reference_photo(ident)
+    kept = [c for c in (ident.crop_previews or []) if not (isinstance(c, dict) and c.get("kind") == "reference_photo")]
+    ident.crop_previews = kept + [{"kind": "reference_photo", "key": key, "preview_url": preview}]
+    await db.commit()
+    await db.refresh(ident)
+    if old and old.get("key") and old.get("key") != key:
+        _delete_stored(old["key"])
+    return _identity_response(ident)
+
+
+@router.get("/{album_id}/identities/{identity_id}/photo")
+async def get_identity_photo(
+    album_id: int,
+    identity_id: int,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    """The saved reference photo of a registered object or place."""
+    from fastapi.responses import Response
+    from starlette.concurrency import run_in_threadpool
+
+    from ...services.storage import storage_service
+
+    ident = await _owned_identity(db, album_id, identity_id, current_user)
+    item = _reference_photo(ident)
+    if item is None:
+        raise HTTPException(status_code=404, detail="No photo saved for this item")
+    try:
+        data = await run_in_threadpool(storage_service.get_bytes, item["key"])
+    except Exception:
+        raise HTTPException(status_code=404, detail="The photo file is missing") from None
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.delete("/{album_id}/identities/{identity_id}/photo", response_model=IdentityResponse)
+async def delete_identity_photo(
+    album_id: int,
+    identity_id: int,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove the reference photo of a registered object or place, keeping the registration."""
+    ident = await _owned_identity(db, album_id, identity_id, current_user)
+    old = _reference_photo(ident)
+    if old is not None:
+        ident.crop_previews = [c for c in (ident.crop_previews or []) if c is not old]
+        await db.commit()
+        await db.refresh(ident)
+        _delete_stored(old["key"])
+    return _identity_response(ident)
 
 
 @router.get("/{album_id}/slot-briefing")
