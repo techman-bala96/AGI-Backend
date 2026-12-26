@@ -1,9 +1,27 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from typing import Literal
 
 EnvType = Literal["development", "staging", "production"]
+
+
+def normalize_database_url(value):
+    """Map postgres:// / postgresql:// / postgresql+psycopg2:// to postgresql+asyncpg://.
+
+    Also renames libpq's ``sslmode`` query option to asyncpg's ``ssl``.
+    """
+    if not isinstance(value, str):
+        return value
+    url = value.strip()
+    for prefix in ("postgres://", "postgresql://", "postgresql+psycopg2://", "postgresql+psycopg://"):
+        if url.startswith(prefix):
+            url = "postgresql+asyncpg://" + url[len(prefix):]
+            break
+    if url.startswith("postgresql+asyncpg://") and "sslmode=" in url:
+        url = url.replace("sslmode=", "ssl=")
+    return url
 
 # Resolve .env next to backend folder (parent of app/)
 _backend_dir = Path(__file__).resolve().parent.parent.parent
@@ -24,7 +42,8 @@ class Settings(BaseSettings):
     MINIO_SECURE: bool = False
     MINIO_BUCKET_NAME: str = "albums"
     
-    # Database
+    # Database. Hosted Postgres providers hand out postgresql:// or postgres:// URLs;
+    # they are normalized to the async driver the app uses (see _normalize_database_url).
     DATABASE_URL: str = "postgresql+asyncpg://postgres_local:postgres123@localhost:5433/album_db"
     
     # Redis (Celery)
@@ -64,7 +83,10 @@ class Settings(BaseSettings):
     # self sign-up is closed, sessions are short and tied to one device.
     ACCESS_ALLOWLIST_ENFORCED: bool = False
     ALLOWED_EMAILS: str = ""          # comma separated tester emails
-    ADMIN_EMAILS: str = ""            # comma separated owner/admin emails (Activity page)
+    ADMIN_EMAILS: str = ""            # comma separated owner/admin emails (Activity page, template admin)
+    # Private tester list: when non-empty, only these emails can sign up or sign in.
+    # Empty (default) keeps local development and existing behaviour unchanged.
+    ALLOWED_TESTER_EMAILS: str = ""
     HIDE_API_DOCS: bool = False       # turn off /docs, /redoc, /openapi.json
     SESSION_MAX_MINUTES: int = 8 * 60  # hard expiry of a sign-in
     SESSION_IDLE_MINUTES: int = 60     # signed out after this long without activity
@@ -87,6 +109,11 @@ class Settings(BaseSettings):
     ALERT_SMTP_FROM: str = ""
     ALERT_EMAIL_TO: str = ""
     SQL_ECHO: bool = True
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value):
+        return normalize_database_url(value)
 
     class Config:
         case_sensitive = True

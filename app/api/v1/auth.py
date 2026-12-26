@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from ...api.deps import CurrentUser, get_auth_service
 from ...core.config import settings
-from ...core.hosting import allowlist_enforced, device_facts, email_allowed, is_activity_admin
+from ...core.hosting import allowlist_enforced, device_facts, email_allowed, is_activity_admin, is_admin_email, tester_email_allowed
 from ...core.pii_encryption import decrypt_pii
 from ...core.security import create_access_token
 from ...repositories.user_repository import SqlAlchemyUserRepository
@@ -18,6 +18,14 @@ from ...services.auth_service import AuthService
 router = APIRouter()
 
 RESTRICTED = "Access restricted"
+TESTER_RESTRICTED = "Access is currently restricted to approved testers."
+
+
+async def _promote_admin_email(db, user) -> None:
+    """Accounts listed in ADMIN_EMAILS are stored with the ADMIN role."""
+    if user is not None and is_admin_email(user.email) and (user.role or "").upper() != "ADMIN":
+        user.role = "ADMIN"
+        await db.commit()
 
 
 class Token(BaseModel):
@@ -50,6 +58,9 @@ async def login(payload: LoginRequest, request: Request, response: Response,
                 auth: AuthService = Depends(get_auth_service), db=Depends(get_db)):
     email = (payload.email or "").strip().lower()
     facts = device_facts(request, payload.model_dump())
+    if not tester_email_allowed(email):
+        await audit.record_event("auth", "login-blocked-not-tester", email=email[:200], path="/login", **facts)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=TESTER_RESTRICTED)
     if not email_allowed(email):
         await audit.record_event("auth", "login-blocked-not-allowed", email=email[:200], path="/login", **facts)
         asyncio.create_task(audit.check_failed_burst(email, facts["ip"], facts))
@@ -61,6 +72,7 @@ async def login(payload: LoginRequest, request: Request, response: Response,
         asyncio.create_task(audit.check_failed_burst(email, facts["ip"], facts))
         raise
     user = await SqlAlchemyUserRepository(db).get_active_by_email(email)
+    await _promote_admin_email(db, user)
     sess, still_active = await sessions.start_session(user, facts, payload.fingerprint)
     token = create_access_token(subject=user.id, extra_claims={"role": user.role, "sid": sess.id})
     _set_cookie(response, request, token)
@@ -98,6 +110,10 @@ async def register(
     request: Request,
     auth: AuthService = Depends(get_auth_service),
 ):
+    if not tester_email_allowed(payload.email):
+        await audit.record_event("auth", "register-blocked-not-tester", email=(payload.email or "")[:200],
+                                 path="/register", **device_facts(request))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=TESTER_RESTRICTED)
     if allowlist_enforced():
         # Accounts on the test host are created by the owner only.
         await audit.record_event("auth", "register-blocked", email=(payload.email or "")[:200], path="/register",

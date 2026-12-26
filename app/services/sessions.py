@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, update
 
 from ..core.config import settings
-from ..core.hosting import email_allowed, fingerprint_hash
+from ..core.hosting import email_allowed, fingerprint_hash, is_admin_email, tester_email_allowed
 from ..core.security import decode_access_token
 from ..db.session import AsyncSessionLocal
 from ..models.models import AuthSession, User
@@ -70,8 +70,12 @@ async def _resolve(request):
         user = (await db.execute(select(User).where(User.id == user_id, User.is_active == True))).scalar_one_or_none()  # noqa: E712
         if user is None:
             return None, None, "no-user"
-        if not email_allowed(user.email):
+        if not email_allowed(user.email) or not tester_email_allowed(user.email):
             return None, None, "not-allowed"
+        if is_admin_email(user.email) and (user.role or "").upper() != "ADMIN":
+            # ADMIN_EMAILS accounts act as admins on every request (template upload, template admin).
+            from sqlalchemy.orm.attributes import set_committed_value
+            set_committed_value(user, "role", "ADMIN")
         if not sid:
             if settings.ACCESS_ALLOWLIST_ENFORCED:
                 return None, None, "no-session"

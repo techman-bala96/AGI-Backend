@@ -1,0 +1,575 @@
+"""Per-event role packs, chapters, and scene recipes for album templates."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class SceneRecipe:
+    """Who/what a slot should contain (printer briefing language)."""
+
+    key: str
+    scene_type: str
+    chapter: str
+    roles: tuple[str, ...]
+    min_faces: int
+    max_faces: int
+    pose_type: str
+    objects: tuple[str, ...] = ()
+    instruction: str = ""
+    preferred_layouts: tuple[str, ...] = ("triptych", "grid_2x2", "hero_left_stack")
+
+
+@dataclass(frozen=True)
+class EventPack:
+    key: str
+    event_type: str  # ATU category label (Title Case)
+    role_pack_slug: str
+    principals: tuple[str, ...]
+    chapters: tuple[str, ...]
+    scenes: tuple[SceneRecipe, ...]
+    exclude_roles: tuple[str, ...] = ("photographer", "second_shooter")
+
+
+def _s(
+    key: str,
+    scene_type: str,
+    chapter: str,
+    roles: tuple[str, ...],
+    min_faces: int,
+    max_faces: int,
+    pose: str,
+    instruction: str,
+    objects: tuple[str, ...] = (),
+    layouts: tuple[str, ...] = ("triptych", "grid_2x2", "hero_left_stack"),
+) -> SceneRecipe:
+    return SceneRecipe(
+        key=key,
+        scene_type=scene_type,
+        chapter=chapter,
+        roles=roles,
+        min_faces=min_faces,
+        max_faces=max_faces,
+        pose_type=pose,
+        objects=objects,
+        instruction=instruction,
+        preferred_layouts=layouts,
+    )
+
+
+WEDDING = EventPack(
+    key="wedding",
+    event_type="Wedding",
+    role_pack_slug="wedding",
+    principals=("groom", "bride"),
+    chapters=(
+        "getting_ready",
+        "janavasam",
+        "maalai",
+        "oonjal",
+        "muhurtham",
+        "thaali",
+        "nalangu",
+        "family_groups",
+        "couple_portraits",
+        "decor",
+    ),
+    scenes=(
+        _s("gr-bride", "portrait", "getting_ready", ("bride",), 1, 1, "close_up",
+           "Bride getting-ready hero portrait (1 face).", layouts=("hero_full", "chapter_opener")),
+        _s("gr-groom", "portrait", "getting_ready", ("groom",), 1, 1, "close_up",
+           "Groom getting-ready hero portrait (1 face).", layouts=("hero_full",)),
+        _s("gr-bride-mom", "portrait", "getting_ready", ("bride", "bride_mother"), 2, 2, "half_body",
+           "Bride with mother during getting ready (exactly 2).", layouts=("couple_center", "triptych")),
+        _s("jana-procession", "baraat", "janavasam", ("groom", "groom_father", "groom_brother"), 3, 8, "full_body",
+           "Janavasam / mappillai azhaippu procession — groom + side (3–8).", objects=("car", "band")),
+        _s("maalai-exchange", "maalai", "maalai", ("groom", "bride"), 2, 2, "full_body",
+           "Maalai maatral — couple only (2 faces) garland exchange.", objects=("garland",),
+           layouts=("couple_center", "hero_full")),
+        _s("oonjal-couple", "oonjal", "oonjal", ("groom", "bride"), 2, 2, "full_body",
+           "Oonjal swing — couple (2) on oonjal.", objects=("oonjal",), layouts=("couple_center", "hero_left_stack")),
+        _s("oonjal-family", "family_group", "oonjal",
+           ("groom", "bride", "bride_mother", "groom_mother"), 4, 8, "full_body",
+           "Oonjal family — couple + both mothers (4–8)."),
+        _s("muhurtham-couple", "couple", "muhurtham", ("groom", "bride"), 2, 2, "full_body",
+           "Muhurtham couple portrait at mandap (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("thaali-close", "thaali", "thaali", ("groom", "bride"), 2, 2, "close_up",
+           "Thaali kattuthal close-up — couple only (2).", objects=("thaali",),
+           layouts=("hero_full", "couple_center")),
+        _s("kanyadaan", "ritual", "muhurtham",
+           ("bride", "bride_father", "bride_mother", "groom"), 3, 5, "full_body",
+           "Kanyadaanam — bride parents with couple (3–5).", objects=("thaali",)),
+        _s("saptapadi", "ritual", "muhurtham", ("groom", "bride"), 2, 4, "full_body",
+           "Saptapadi / ammi midhithal — couple (± elders) 2–4.", objects=("fire",)),
+        _s("nalangu-play", "nalangu", "nalangu", ("groom", "bride"), 2, 6, "candid",
+           "Nalangu games — playful couple + helpers (2–6)."),
+        _s("family-both-sides", "family_group", "family_groups",
+           ("groom", "bride", "bride_father", "bride_mother", "groom_father", "groom_mother"), 6, 12, "full_body",
+           "Both-side family group with couple (6–12).", layouts=("panorama_bar", "grid_3x2", "eight_montage")),
+        _s("bride-side-group", "family_group", "family_groups",
+           ("bride", "bride_father", "bride_mother", "bride_sister", "bride_brother"), 5, 12, "full_body",
+           "Bride-side family group (5–12) including bride."),
+        _s("groom-side-group", "family_group", "family_groups",
+           ("groom", "groom_father", "groom_mother", "groom_sister", "groom_brother"), 5, 12, "full_body",
+           "Groom-side family group (5–12) including groom."),
+        _s("couple-outdoor", "couple", "couple_portraits", ("groom", "bride"), 2, 2, "full_body",
+           "Outdoor / venue couple portraits (exactly 2).", layouts=("hero_full", "asym_five")),
+        _s("friends-group", "group", "family_groups", ("groom", "bride", "friend"), 4, 10, "candid",
+           "Friends with couple (4–10).", layouts=("grid_3x2", "eight_montage")),
+        _s("decor-details", "decor", "decor", (), 0, 0, "detail",
+           "Mandap / décor / detail stills (no people required).", objects=("decor", "flowers"),
+           layouts=("grid_2x2", "grid_3x2")),
+        _s("priest-portrait", "portrait", "muhurtham", ("priest",), 1, 1, "half_body",
+           "Priest / purohit portrait (1), with the head fully in frame."),
+        _s("cover-couple", "couple", "cover", ("groom", "bride"), 2, 2, "full_body",
+           "Cover hero — bride and groom (2).", layouts=("hero_full", "chapter_opener")),
+    ),
+)
+
+
+RECEPTION = EventPack(
+    key="reception",
+    event_type="Reception",
+    role_pack_slug="reception",
+    principals=("groom", "bride"),
+    chapters=("entrance", "stage", "cake", "first_dance", "guest_line", "family", "candid", "decor"),
+    scenes=(
+        _s("entrance-wide", "entrance", "entrance", ("host", "hostess", "groom", "bride"), 2, 4, "full_body",
+           "Reception front entrance with décor — host/hostess or couple (2–4).", objects=("decor",),
+           layouts=("hero_full", "panorama_bar")),
+        _s("stage-couple", "stage", "stage", ("groom", "bride"), 2, 2, "full_body",
+           "Stage / dias couple portrait (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("stage-family", "stage", "stage",
+           ("groom", "bride", "bride_father", "bride_mother", "groom_father", "groom_mother"), 4, 8, "full_body",
+           "Stage family with couple (4–8)."),
+        _s("cake-cut", "cake", "cake", ("groom", "bride", "cake_cut_participant"), 2, 4, "half_body",
+           "Cake cutting — couple (2–4) with cake.", objects=("cake",), layouts=("couple_center", "triptych")),
+        _s("first-dance", "dance", "first_dance", ("groom", "bride"), 2, 2, "full_body",
+           "First dance pair — couple only (2).", layouts=("hero_full",)),
+        _s("guest-line", "guest_line", "guest_line", ("groom", "bride", "vip_guest"), 3, 8, "full_body",
+           "Guest greeting line — couple + VIP (3–8).", layouts=("panorama_bar", "grid_3x2")),
+        _s("emcee", "stage", "stage", ("emcee",), 1, 2, "half_body",
+           "Emcee / anchor on stage (1–2).", layouts=("hero_left_stack",)),
+        _s("bride-portrait", "portrait", "stage", ("bride",), 1, 1, "half_body",
+           "Bride portrait on the reception day (1)."),
+        _s("groom-portrait", "portrait", "stage", ("groom",), 1, 1, "half_body",
+           "Groom portrait on the reception day (1)."),
+        _s("friends", "group", "candid", ("groom", "bride", "friend_group"), 4, 12, "candid",
+           "Friends / colleagues with couple (4–12).", layouts=("eight_montage", "grid_3x2")),
+        _s("cover", "couple", "cover", ("groom", "bride"), 2, 2, "full_body",
+           "Reception cover — couple (2).", layouts=("hero_full", "chapter_opener")),
+        _s("decor", "decor", "decor", (), 0, 2, "detail",
+           "Stage décor / lighting details.", objects=("decor", "lights"), layouts=("grid_2x2",)),
+    ),
+)
+
+
+ENGAGEMENT = EventPack(
+    key="engagement",
+    event_type="Engagement",
+    role_pack_slug="engagement",
+    principals=("groom", "bride"),
+    chapters=("welcome", "ring", "thamboolam", "couple", "family", "blessing", "candid"),
+    scenes=(
+        _s("ring", "ring", "ring", ("groom", "bride", "ring_exchange_pair"), 2, 2, "close_up",
+           "Ring exchange close-up — fiancé & fiancée (2).", objects=("ring",),
+           layouts=("hero_full", "couple_center")),
+        _s("couple", "couple", "couple", ("groom", "bride"), 2, 2, "full_body",
+           "Engagement couple portrait (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("family-both", "family_group", "family",
+           ("groom", "bride", "bride_father", "bride_mother", "groom_father", "groom_mother"), 6, 12, "full_body",
+           "Both-side family with couple (6–12).", layouts=("panorama_bar", "grid_3x2")),
+        _s("thamboolam", "ritual", "thamboolam", ("groom", "bride", "thamboolam_helper"), 2, 6, "full_body",
+           "Thamboolam exchange helpers with couple (2–6).", objects=("thamboolam",)),
+        _s("blessing", "blessing", "blessing", ("groom", "bride", "priest"), 3, 6, "full_body",
+           "Elder / priest blessing the couple (3–6)."),
+        _s("bride-side", "family_group", "family",
+           ("bride", "bride_father", "bride_mother", "bride_sister"), 4, 10, "full_body",
+           "Bride-side family group (4–10)."),
+        _s("groom-side", "family_group", "family",
+           ("groom", "groom_father", "groom_mother", "groom_brother"), 4, 10, "full_body",
+           "Groom-side family group (4–10)."),
+        _s("friends", "group", "candid", ("groom", "bride", "friend"), 4, 10, "candid",
+           "Friends of couple (4–10).", layouts=("eight_montage", "grid_3x2")),
+        _s("cover", "couple", "cover", ("groom", "bride"), 2, 2, "full_body",
+           "Nichayathartham cover — couple (2).", layouts=("hero_full", "chapter_opener")),
+        _s("welcome", "entrance", "welcome", ("host", "groom", "bride"), 2, 4, "full_body",
+           "Welcome / venue entrance (2–4).", objects=("decor",)),
+        _s("decor", "decor", "welcome", (), 0, 0, "detail",
+           "Engagement décor, flowers, and the ring tray.", objects=("decor", "ring")),
+        _s("bride-portrait", "portrait", "couple", ("bride",), 1, 1, "half_body",
+           "Bride-to-be portrait (1), head fully in frame."),
+        _s("groom-portrait", "portrait", "couple", ("groom",), 1, 1, "half_body",
+           "Groom-to-be portrait (1), head fully in frame."),
+    ),
+)
+
+
+BABY_SHOWER = EventPack(
+    key="baby_shower",
+    event_type="Baby Shower",
+    role_pack_slug="baby_shower",
+    principals=("expectant_mother", "partner"),
+    chapters=("hero", "couple", "maternal", "friends", "gifts", "games", "decor"),
+    scenes=(
+        _s("mother-hero", "portrait", "hero", ("expectant_mother",), 1, 1, "full_body",
+           "Hero portrait of expectant mother (1).", layouts=("hero_full", "chapter_opener")),
+        _s("couple", "couple", "couple", ("expectant_mother", "partner"), 2, 2, "full_body",
+           "Expectant mother with partner (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("maternal", "family_group", "maternal",
+           ("expectant_mother", "mother_of_expectant", "father_of_expectant"), 3, 6, "full_body",
+           "Maternal family with expectant mother (3–6)."),
+        _s("friends", "group", "friends",
+           ("expectant_mother", "friend_of_mother", "hostess_of_shower"), 3, 10, "candid",
+           "Friends of mother + hostess (3–10).", layouts=("grid_3x2", "eight_montage")),
+        _s("mil", "blessing", "maternal", ("expectant_mother", "mother_in_law"), 2, 2, "half_body",
+           "Expectant mother with mother-in-law (2)."),
+        _s("gifts", "group", "gifts", ("expectant_mother", "gift_table_lead"), 2, 6, "half_body",
+           "Gift table moments (2–6).", objects=("gifts",)),
+        _s("games", "candid", "games", ("expectant_mother", "friend_of_mother"), 3, 8, "candid",
+           "Shower games / candid (3–8)."),
+        _s("cover", "portrait", "cover", ("expectant_mother",), 1, 2, "full_body",
+           "Baby shower cover — mother (± partner) 1–2.", layouts=("hero_full",)),
+        _s("decor", "decor", "decor", (), 0, 0, "detail",
+           "Theme décor / cake table details.", objects=("decor", "cake"), layouts=("grid_2x2",)),
+        _s("siblings", "family_group", "maternal",
+           ("expectant_mother", "sister_of_expectant", "aunt"), 3, 6, "full_body",
+           "Sisters / aunts with expectant mother (3–6)."),
+    ),
+)
+
+
+VALAIKAPPU = EventPack(
+    key="valaikappu",
+    event_type="Valaikappu",
+    role_pack_slug="baby_shower",
+    principals=("expectant_mother", "partner"),
+    chapters=("bangle", "blessing", "women", "partner", "family", "ritual", "decor"),
+    scenes=(
+        _s("bangle", "bangle", "bangle", ("expectant_mother", "bangle_ritual_lead"), 2, 4, "half_body",
+           "Valai / bangle ritual — mother + ritual lead (2–4).", objects=("bangles",),
+           layouts=("couple_center", "hero_left_stack")),
+        _s("mil-bless", "blessing", "blessing", ("expectant_mother", "mother_in_law"), 2, 2, "half_body",
+           "Mother-in-law blessing with bangles (2).", objects=("bangles",)),
+        _s("women", "family_group", "women",
+           ("expectant_mother", "grandmother", "aunt", "mother_of_expectant"), 4, 10, "full_body",
+           "Women elders group (4–10).", layouts=("panorama_bar", "grid_3x2")),
+        _s("partner", "couple", "partner", ("expectant_mother", "partner"), 2, 2, "full_body",
+           "Partner joins after ritual (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("seemantham", "ritual", "ritual", ("expectant_mother", "priest", "mother_of_expectant"), 2, 5, "full_body",
+           "Seemantham-style blessing (2–5).", objects=("lamp",)),
+        _s("family", "family_group", "family",
+           ("expectant_mother", "partner", "mother_of_expectant", "father_of_expectant", "mother_in_law"), 4, 10, "full_body",
+           "Full family after valaikappu (4–10)."),
+        _s("trio", "family_group", "family",
+           ("expectant_mother", "partner", "mother_of_expectant"), 3, 3, "half_body",
+           "Expectant mother with her partner and mother (exactly 3)."),
+        _s("cover", "bangle", "cover", ("expectant_mother",), 1, 2, "full_body",
+           "Valaikappu cover — expectant mother (± lead) 1–2.", objects=("bangles",),
+           layouts=("hero_full", "chapter_opener")),
+        _s("decor", "decor", "decor", (), 0, 0, "detail",
+           "Manai / décor / bangle tray details.", objects=("bangles", "decor"), layouts=("grid_2x2",)),
+        _s("friends", "group", "women", ("expectant_mother", "friend_of_mother"), 3, 8, "candid",
+           "Friends celebrating valaikappu (3–8).", layouts=("eight_montage",)),
+        _s("hero-close", "portrait", "bangle", ("expectant_mother",), 1, 1, "close_up",
+           "Expectant mother close-up with bangles (1).", objects=("bangles",), layouts=("hero_full",)),
+    ),
+)
+
+
+BIRTHDAY = EventPack(
+    key="birthday",
+    event_type="Birthday",
+    role_pack_slug="birthday",
+    principals=("birthday_person",),
+    chapters=("stage", "cake", "family", "friends", "candid", "decor", "ritual"),
+    scenes=(
+        _s("stage-hero", "stage", "stage", ("birthday_person", "mother", "father"), 1, 3, "full_body",
+           "Birthday stage hero — person ± parents (1–3).", layouts=("hero_full", "couple_center")),
+        _s("cake", "cake", "cake", ("birthday_person", "cake_helper"), 2, 4, "half_body",
+           "Cake cutting — birthday person + helper (2–4).", objects=("cake",),
+           layouts=("couple_center", "triptych")),
+        _s("family", "family_group", "family",
+           ("birthday_person", "mother", "father", "sibling", "grandmother"), 4, 10, "full_body",
+           "Family group (4–10).", layouts=("panorama_bar", "grid_3x2")),
+        _s("friends", "group", "friends", ("birthday_person", "best_friend", "classmate_lead"), 3, 12, "candid",
+           "Friends with birthday person (3–12).", layouts=("eight_montage", "grid_3x2")),
+        _s("parents", "portrait", "family", ("birthday_person", "mother", "father"), 2, 3, "full_body",
+           "Birthday person with parents (2–3).", layouts=("triptych", "couple_center")),
+        _s("honoree", "portrait", "ritual", ("birthday_person", "spouse"), 1, 2, "full_body",
+           "Adult / elder honoree (± spouse) 1–2 — Sashtiabdapoorthi-friendly.",
+           layouts=("hero_full", "chapter_opener")),
+        _s("cover", "stage", "cover", ("birthday_person",), 1, 2, "full_body",
+           "Birthday cover — hero (1–2).", layouts=("hero_full",)),
+        _s("decor", "decor", "decor", (), 0, 0, "detail",
+           "Theme décor / balloon / cake table.", objects=("decor", "balloons", "cake"),
+           layouts=("grid_2x2",)),
+        _s("games", "candid", "candid", ("birthday_person", "best_friend"), 2, 8, "candid",
+           "Party games / candid (2–8).", layouts=("asym_five", "eight_montage")),
+        _s("grandparents", "family_group", "family",
+           ("birthday_person", "grandmother", "grandfather"), 2, 5, "full_body",
+           "With grandparents (2–5)."),
+    ),
+)
+
+
+CORPORATE = EventPack(
+    key="corporate",
+    event_type="Corporate",
+    role_pack_slug="corporate",
+    principals=("ceo",),
+    chapters=("keynote", "award", "leadership", "team", "networking", "stage", "brand"),
+    scenes=(
+        _s("keynote", "stage", "keynote", ("keynote_speaker", "ceo"), 1, 2, "half_body",
+           "Keynote on stage — speaker and/or CEO (1–2).", layouts=("hero_full", "hero_left_stack")),
+        _s("award", "award", "award", ("award_recipient", "award_presenter"), 2, 2, "full_body",
+           "Award moment — recipient + presenter (exactly 2).", objects=("trophy",),
+           layouts=("couple_center", "triptych")),
+        _s("leadership", "group", "leadership", ("ceo", "cxo", "board_member"), 3, 8, "full_body",
+           "Leadership group (3–8).", layouts=("panorama_bar", "grid_2x2")),
+        _s("team", "group", "team", ("department_head", "team_lead", "employee"), 4, 14, "full_body",
+           "Department team (4–14).", layouts=("eight_montage", "grid_3x2")),
+        _s("panel", "stage", "stage", ("panelist", "emcee", "keynote_speaker"), 2, 5, "half_body",
+           "Panel / discussion (2–5)."),
+        _s("client", "group", "networking", ("client_vip", "ceo", "partner_rep"), 2, 6, "half_body",
+           "Client / partner VIP moments (2–6)."),
+        _s("cover", "stage", "cover", ("ceo", "keynote_speaker"), 1, 2, "full_body",
+           "Corporate cover — leadership hero (1–2).", layouts=("hero_full", "chapter_opener")),
+        _s("brand", "decor", "brand", (), 0, 2, "detail",
+           "Stage brand wall / product detail.", objects=("branding", "screen"), layouts=("grid_2x2",)),
+        _s("emcee", "stage", "stage", ("emcee",), 1, 1, "half_body",
+           "Emcee hosting (1).", layouts=("hero_left_stack",)),
+        _s("colleague", "portrait", "team", ("employee",), 1, 1, "half_body",
+           "Employee portrait (1), head fully in frame."),
+        _s("audience", "group", "networking", ("employee", "attendee"), 4, 20, "candid",
+           "Audience / networking candids (4–20).", layouts=("panorama_bar", "eight_montage")),
+    ),
+)
+
+
+MATERNITY = EventPack(
+    key="maternity",
+    event_type="Maternity",
+    role_pack_slug="maternity",
+    principals=("expectant_mother", "partner"),
+    chapters=("studio", "outdoor", "couple", "silhouette", "detail"),
+    scenes=(
+        _s("mother", "portrait", "studio", ("expectant_mother",), 1, 1, "full_body",
+           "Maternity studio hero (1).", layouts=("hero_full", "chapter_opener")),
+        _s("couple", "couple", "couple", ("expectant_mother", "partner"), 2, 2, "full_body",
+           "Maternity couple (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("silhouette", "portrait", "silhouette", ("expectant_mother",), 1, 2, "full_body",
+           "Silhouette / artistic maternity (1–2).", layouts=("hero_full",)),
+        _s("outdoor", "portrait", "outdoor", ("expectant_mother", "partner"), 1, 2, "full_body",
+           "Outdoor maternity (± partner) 1–2.", layouts=("asym_five", "hero_full")),
+        _s("toddler", "family_group", "couple", ("expectant_mother", "partner", "toddler_sibling"), 2, 3, "full_body",
+           "With toddler sibling (2–3)."),
+        _s("detail", "decor", "detail", (), 0, 0, "detail",
+           "Bump / prop / wardrobe detail.", objects=("props",), layouts=("grid_2x2",)),
+        _s("cover", "portrait", "cover", ("expectant_mother",), 1, 2, "full_body",
+           "Maternity cover (1–2).", layouts=("hero_full",)),
+        _s("grandmother", "family_group", "couple", ("expectant_mother", "grandmother"), 2, 2, "half_body",
+           "With grandmother (2)."),
+        _s("lifestyle", "candid", "outdoor", ("expectant_mother", "partner"), 1, 2, "candid",
+           "Lifestyle candid walk (1–2).", layouts=("panorama_bar",)),
+        _s("close", "portrait", "studio", ("expectant_mother",), 1, 1, "close_up",
+           "Close-up maternity portrait (1).", layouts=("hero_full",)),
+    ),
+)
+
+
+RETIREMENT = EventPack(
+    key="retirement",
+    event_type="Retirement",
+    role_pack_slug="retirement",
+    principals=("retiree",),
+    chapters=("felicitation", "family", "workplace", "speech", "cake", "group"),
+    scenes=(
+        _s("retiree", "portrait", "felicitation", ("retiree",), 1, 1, "full_body",
+           "Retiree hero portrait (1).", layouts=("hero_full", "chapter_opener")),
+        _s("spouse", "couple", "family", ("retiree", "spouse"), 2, 2, "full_body",
+           "Retiree with spouse (exactly 2).", layouts=("couple_center",)),
+        _s("family", "family_group", "family", ("retiree", "spouse", "children", "grandchildren"), 4, 12, "full_body",
+           "Family group (4–12).", layouts=("panorama_bar", "grid_3x2")),
+        _s("award", "award", "felicitation", ("retiree", "award_presenter", "ceo"), 2, 3, "full_body",
+           "Felicitation award (2–3).", objects=("plaque",)),
+        _s("colleagues", "group", "workplace", ("retiree", "close_colleagues", "manager"), 4, 14, "full_body",
+           "Workplace colleagues (4–14).", layouts=("eight_montage", "grid_3x2")),
+        _s("speech", "stage", "speech", ("retiree", "emcee"), 1, 2, "half_body",
+           "Speech / emcee moment (1–2).", layouts=("hero_left_stack",)),
+        _s("cake", "cake", "cake", ("retiree", "spouse"), 2, 4, "half_body",
+           "Cake cutting (2–4).", objects=("cake",)),
+        _s("cover", "portrait", "cover", ("retiree", "spouse"), 1, 2, "full_body",
+           "Retirement cover (1–2).", layouts=("hero_full",)),
+        _s("mentor", "group", "workplace", ("retiree", "team_lead"), 2, 4, "half_body",
+           "Mentorship / team lead moments (2–4)."),
+        _s("guests", "group", "group", ("retiree", "guest_of_honour"), 3, 10, "full_body",
+           "Guests of honour with retiree (3–10)."),
+        _s("decor", "decor", "felicitation", (), 0, 0, "detail",
+           "Stage and felicitation décor.", objects=("decor",)),
+        _s("guest", "portrait", "group", ("guest_of_honour",), 1, 1, "half_body",
+           "Guest of honour portrait (1), head fully in frame."),
+    ),
+)
+
+
+UPANAYANAM = EventPack(
+    key="upanayanam",
+    event_type="Upanayanam",
+    role_pack_slug="upanayanam",
+    principals=("vatu", "father", "mother"),
+    chapters=("prep", "ritual", "family", "blessing", "feast"),
+    scenes=(
+        _s("vatu", "portrait", "prep", ("vatu",), 1, 1, "full_body",
+           "Vatu / boy hero (1).", layouts=("hero_full", "chapter_opener")),
+        _s("mother-portrait", "portrait", "prep", ("mother",), 1, 1, "half_body",
+           "Mother of the vatu (1), head fully in frame."),
+        _s("parents", "family_group", "prep", ("vatu", "father", "mother"), 3, 3, "full_body",
+           "Vatu with parents (exactly 3).", layouts=("triptych", "couple_center")),
+        _s("guru", "ritual", "ritual", ("vatu", "priest", "father"), 2, 4, "full_body",
+           "Guru / priest ritual with vatu (2–4).", objects=("thread", "fire")),
+        _s("paternal", "family_group", "family",
+           ("vatu", "father", "paternal_grandfather", "uncle"), 3, 8, "full_body",
+           "Paternal elders with vatu (3–8)."),
+        _s("maternal", "family_group", "family",
+           ("vatu", "mother", "maternal_grandfather", "maternal_grandmother"), 3, 8, "full_body",
+           "Maternal elders with vatu (3–8)."),
+        _s("blessing", "blessing", "blessing", ("vatu", "priest"), 2, 6, "full_body",
+           "Elders blessing (2–6)."),
+        _s("siblings", "family_group", "family", ("vatu", "sibling", "mother", "father"), 3, 6, "full_body",
+           "Siblings + parents (3–6)."),
+        _s("cover", "portrait", "cover", ("vatu", "father", "mother"), 1, 3, "full_body",
+           "Upanayanam cover (1–3).", layouts=("hero_full",)),
+        _s("feast", "group", "feast", ("vatu", "relative"), 4, 12, "candid",
+           "Feast / guests candid (4–12).", layouts=("eight_montage",)),
+        _s("detail", "decor", "ritual", (), 0, 0, "detail",
+           "Sacred thread / ritual detail.", objects=("thread", "lamp"), layouts=("grid_2x2",)),
+    ),
+)
+
+
+HOUSEWARMING = EventPack(
+    key="housewarming",
+    event_type="Housewarming",
+    role_pack_slug="housewarming",
+    principals=("homeowner_a", "homeowner_b"),
+    chapters=("entrance", "puja", "family", "guests", "home"),
+    scenes=(
+        _s("entrance", "entrance", "entrance", ("homeowner_a", "homeowner_b"), 2, 2, "full_body",
+           "New home entrance — homeowners (2).", objects=("decor",), layouts=("hero_full", "couple_center")),
+        _s("puja", "ritual", "puja", ("homeowner_a", "homeowner_b", "priest"), 2, 4, "full_body",
+           "Grihapravesam puja (2–4).", objects=("lamp", "fire")),
+        _s("family", "family_group", "family",
+           ("homeowner_a", "homeowner_b", "parents", "children"), 4, 10, "full_body",
+           "Family in new home (4–10).", layouts=("panorama_bar", "grid_3x2")),
+        _s("elder", "blessing", "puja", ("homeowner_a", "homeowner_b", "elder"), 3, 5, "full_body",
+           "Elders blessing the home (3–5)."),
+        _s("elder-portrait", "portrait", "puja", ("elder",), 1, 1, "half_body",
+           "Elder portrait (1), head fully in frame."),
+        _s("guests", "group", "guests", ("homeowner_a", "vip_relative", "first_guest"), 3, 12, "candid",
+           "First guests / VIP relatives (3–12).", layouts=("eight_montage",)),
+        _s("rooms", "decor", "home", (), 0, 2, "detail",
+           "Room / interiors detail.", objects=("interiors",), layouts=("grid_2x2", "grid_3x2")),
+        _s("cover", "entrance", "cover", ("homeowner_a", "homeowner_b"), 2, 2, "full_body",
+           "Housewarming cover — couple homeowners (2).", layouts=("hero_full",)),
+        _s("neighbours", "group", "guests", ("homeowner_a", "neighbour"), 3, 8, "candid",
+           "Neighbours visiting (3–8)."),
+        _s("kids", "family_group", "family", ("homeowner_a", "homeowner_b", "children"), 2, 5, "candid",
+           "Kids exploring new home (2–5)."),
+        _s("kitchen", "decor", "home", ("homeowner_b",), 0, 2, "detail",
+           "Kitchen / vastu detail moments.", objects=("interiors",), layouts=("hero_left_stack",)),
+    ),
+)
+
+
+ANNIVERSARY = EventPack(
+    key="anniversary",
+    event_type="Anniversary",
+    role_pack_slug="anniversary",
+    principals=("spouse_a", "spouse_b"),
+    chapters=("couple", "family", "celebration", "friends", "ritual"),
+    scenes=(
+        _s("couple", "couple", "couple", ("spouse_a", "spouse_b"), 2, 2, "full_body",
+           "Anniversary couple (exactly 2).", layouts=("couple_center", "hero_full")),
+        _s("family", "family_group", "family",
+           ("spouse_a", "spouse_b", "children", "grandchildren"), 4, 12, "full_body",
+           "Family celebration (4–12).", layouts=("panorama_bar", "grid_3x2")),
+        _s("cake", "cake", "celebration", ("spouse_a", "spouse_b"), 2, 4, "half_body",
+           "Anniversary cake (2–4).", objects=("cake",)),
+        _s("friends", "group", "friends", ("spouse_a", "spouse_b", "close_friend"), 4, 10, "candid",
+           "Friends with couple (4–10).", layouts=("eight_montage",)),
+        _s("parents", "family_group", "family", ("spouse_a", "spouse_b", "parents_of_couple"), 3, 6, "full_body",
+           "With parents of couple (3–6)."),
+        _s("cover", "couple", "cover", ("spouse_a", "spouse_b"), 2, 2, "full_body",
+           "Anniversary cover — couple (2).", layouts=("hero_full", "chapter_opener")),
+        _s("portrait", "portrait", "couple", ("spouse_a",), 1, 1, "close_up",
+           "Individual spouse portrait (1).", layouts=("hero_full",)),
+        _s("spouse-b", "portrait", "couple", ("spouse_b",), 1, 1, "half_body",
+           "Second spouse portrait (1), head fully in frame."),
+        _s("ritual", "blessing", "ritual", ("spouse_a", "spouse_b", "priest"), 2, 4, "full_body",
+           "Blessing / temple visit (2–4)."),
+        _s("decor", "decor", "celebration", (), 0, 0, "detail",
+           "Table décor / invitation detail.", objects=("decor",), layouts=("grid_2x2",)),
+        _s("dance", "dance", "celebration", ("spouse_a", "spouse_b"), 2, 2, "full_body",
+           "Anniversary dance (2).", layouts=("hero_full",)),
+    ),
+)
+
+
+ANNAPRASANAM = EventPack(
+    key="annaprasanam",
+    event_type="Annaprasanam",
+    role_pack_slug="annaprasanam",
+    principals=("infant", "mother", "father"),
+    chapters=("hero", "feeding", "family", "blessing", "friends"),
+    scenes=(
+        _s("baby", "portrait", "hero", ("infant",), 1, 1, "close_up",
+           "Infant hero portrait (1).", layouts=("hero_full", "chapter_opener")),
+        _s("parents", "family_group", "hero", ("infant", "mother", "father"), 3, 3, "full_body",
+           "Baby with parents (exactly 3).", layouts=("triptych", "couple_center")),
+        _s("feeding", "ritual", "feeding", ("infant", "mother", "father", "naming_elder"), 2, 4, "half_body",
+           "First rice feeding (2–4).", objects=("rice", "spoon")),
+        _s("maternal", "family_group", "family",
+           ("infant", "mother", "maternal_grandparents"), 3, 6, "full_body",
+           "Maternal grandparents with baby (3–6)."),
+        _s("paternal", "family_group", "family",
+           ("infant", "father", "paternal_grandparents"), 3, 6, "full_body",
+           "Paternal grandparents with baby (3–6)."),
+        _s("siblings", "family_group", "family", ("infant", "sibling", "mother"), 2, 4, "candid",
+           "With sibling (2–4)."),
+        _s("blessing", "blessing", "blessing", ("infant", "priest", "mother"), 2, 5, "full_body",
+           "Priest / elder blessing (2–5)."),
+        _s("cover", "portrait", "cover", ("infant", "mother", "father"), 1, 3, "full_body",
+           "Annaprasanam cover (1–3).", layouts=("hero_full",)),
+        _s("guests", "group", "friends", ("infant", "aunt", "uncle"), 3, 10, "candid",
+           "Aunts/uncles guests (3–10).", layouts=("eight_montage",)),
+        _s("mother-baby", "portrait", "hero", ("infant", "mother"), 2, 2, "half_body",
+           "Baby with mother (exactly 2), both faces fully in frame."),
+        _s("detail", "decor", "feeding", (), 0, 0, "detail",
+           "Rice bowl / décor detail.", objects=("rice", "decor"), layouts=("grid_2x2",)),
+    ),
+)
+
+
+EVENT_PACKS: dict[str, EventPack] = {
+    p.key: p
+    for p in (
+        WEDDING,
+        RECEPTION,
+        ENGAGEMENT,
+        BABY_SHOWER,
+        VALAIKAPPU,
+        BIRTHDAY,
+        CORPORATE,
+        MATERNITY,
+        RETIREMENT,
+        UPANAYANAM,
+        HOUSEWARMING,
+        ANNIVERSARY,
+        ANNAPRASANAM,
+    )
+}
+
+EVENT_KEYS: tuple[str, ...] = tuple(EVENT_PACKS.keys())
+
+TEMPLATES_PER_EVENT = 50

@@ -29,16 +29,22 @@ class AuthService:
     async def register(self, payload: UserCreate) -> UserResponse:
         if await self._users.email_exists(payload.email):
             raise HTTPException(status_code=400, detail="Email already registered")
-        if (payload.role or "").strip().upper() == "ADMIN":
+        from ..core.hosting import is_admin_email
+
+        if (payload.role or "").strip().upper() == "ADMIN" and not is_admin_email(payload.email):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Admin accounts are not created through registration",
             )
+        role = payload.role or "DESIGNER"
+        if is_admin_email(payload.email):
+            # Emails listed in ADMIN_EMAILS are studio admins (template upload / template admin).
+            role = "ADMIN"
         user = User(
             email=payload.email,
             hashed_password=get_password_hash(payload.password),
             full_name=encrypt_pii(payload.full_name) if payload.full_name else None,
-            role=payload.role or "DESIGNER",
+            role=role,
         )
         await self._users.add(user)
         await self._users.commit()

@@ -1,0 +1,17 @@
+.git
+.gitignore
+.vscode
+.pytest_cache
+**/__pycache__
+**/*.pyc
+**/.env
+.env
+venv/
+.venv/
+storage/
+var/
+reports/
+docs/screens/
+*.log
+*.pt
+dump.rdb

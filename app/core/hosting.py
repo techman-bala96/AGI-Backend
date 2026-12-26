@@ -42,6 +42,28 @@ def email_allowed(email: str | None) -> bool:
     return bool(email) and email.strip().lower() in allowed_emails()
 
 
+def tester_emails() -> set[str]:
+    return _split(settings.ALLOWED_TESTER_EMAILS)
+
+
+def tester_allowlist_active() -> bool:
+    """True when ALLOWED_TESTER_EMAILS lists at least one email."""
+    return bool(tester_emails())
+
+
+def tester_email_allowed(email: str | None) -> bool:
+    """Private tester gate for sign-up and sign-in. Open when the list is empty."""
+    allowed = tester_emails()
+    if not allowed:
+        return True
+    return bool(email) and email.strip().lower() in allowed
+
+
+def is_admin_email(email: str | None) -> bool:
+    """Emails in ADMIN_EMAILS get admin privileges (template upload, template admin)."""
+    return bool(email) and email.strip().lower() in admin_emails()
+
+
 def is_activity_admin(user) -> bool:
     """Who may open the Activity page and alerts."""
     email = (getattr(user, "email", "") or "").lower()
