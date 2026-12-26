@@ -226,6 +226,57 @@ async def update_identity(
     return _identity_response(ident)
 
 
+@router.delete("/{album_id}/identities/{identity_id}")
+async def delete_identity(
+    album_id: int,
+    identity_id: int,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove a registered person, object or place (for example after a mistyped name).
+
+    Faces matched to it are unlinked, other people that point to it are cleared,
+    and slot rules that list it drop it, so nothing keeps a dangling reference.
+    """
+    from sqlalchemy import delete as sql_delete
+    from sqlalchemy import select, update
+
+    from ...models.models import Face, IdentityRegistration, Sheet, Slot, SlotRule
+    from ..album_access import owned_album
+
+    await owned_album(db, album_id, current_user)
+    ident = (
+        await db.execute(
+            select(IdentityRegistration).where(
+                IdentityRegistration.id == identity_id,
+                IdentityRegistration.album_id == album_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ident is None:
+        raise HTTPException(status_code=404, detail="This person is not registered in this album")
+
+    await db.execute(update(Face).where(Face.identity_id == identity_id).values(identity_id=None, confidence=None))
+    await db.execute(
+        update(IdentityRegistration)
+        .where(IdentityRegistration.related_to_id == identity_id)
+        .values(related_to_id=None)
+    )
+    slot_ids = (
+        await db.execute(select(Slot.id).join(Sheet, Slot.sheet_id == Sheet.id).where(Sheet.album_id == album_id))
+    ).scalars().all()
+    if slot_ids:
+        rules = (await db.execute(select(SlotRule).where(SlotRule.slot_id.in_(slot_ids)))).scalars().all()
+        for rule in rules:
+            for field in ("must_include", "must_not_include"):
+                values = getattr(rule, field)
+                if values and identity_id in values:
+                    setattr(rule, field, [v for v in values if v != identity_id])
+    await db.execute(sql_delete(IdentityRegistration).where(IdentityRegistration.id == identity_id))
+    await db.commit()
+    return {"message": "Registration removed", "identity_id": identity_id}
+
+
 @router.get("/{album_id}/slot-briefing")
 async def get_slot_briefing(
     album_id: int,

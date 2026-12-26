@@ -139,26 +139,44 @@ async def complete_multipart(album_id: int, upload_id: str, body: MultipartCompl
 
 @router.post("/albums/{album_id}/faces/detect")
 async def detect_upload(album_id: int, user: CurrentUser, file: UploadFile = File(...), db: AsyncSession = Depends(get_db)) -> dict:
-    """Find faces in one registration photo. Boxes are fractions of the photo size."""
-    await owned_album(db, album_id, user)
-    import cv2
-    import numpy as np
+    """Find faces in one registration photo (individual or group).
 
-    from ...services.ai.yunet_faces import detect_faces
+    Boxes are fractions of the photo size. Each face also carries a padded JPEG
+    crop (base64 data URL) so the registry can show it and save it as that
+    person's face sample. Detection runs in a worker thread.
+    """
+    await owned_album(db, album_id, user)
+    from starlette.concurrency import run_in_threadpool
+
+    from ...services.face_detect import decode_photo, registration_faces
 
     data = await file.read()
-    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if len(data) > 40 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="This photo is too large. Use a photo under 40 MB.")
+    image = await run_in_threadpool(decode_photo, data)
     if image is None:
         raise HTTPException(status_code=400, detail="This file is not a photo the studio can read. Use a JPG or PNG.")
     height, width = image.shape[:2]
+    crops = await run_in_threadpool(registration_faces, image)
     faces = []
-    for face in detect_faces(image):
-        x, y, w, h = face["bbox"]
-        faces.append({"x": max(0.0, x / width), "y": max(0.0, y / height), "width": w / width, "height": h / height, "score": face.get("score")})
+    for face in crops:
+        box = face["bbox"]
+        faces.append(
+            {
+                "id": face["id"],
+                "index": face["index"],
+                "x": box["x"],
+                "y": box["y"],
+                "width": box["width"],
+                "height": box["height"],
+                "bbox": box,
+                "crop": face["crop"],
+            }
+        )
     ext = (file.filename or "photo.jpg").rsplit(".", 1)[-1].lower() or "jpg"
     key = storage_service.key_raw_upload(album_id, uuid.uuid4().hex, ext)
     storage_service.save_local(data, key)
-    return {"faces": faces, "key": key}
+    return {"faces": faces, "count": len(faces), "width": width, "height": height, "key": key}
 
 
 @router.put("/local-objects/{object_key:path}")

@@ -103,3 +103,91 @@ def detect_faces(data: bytes) -> list[dict]:
             }
         )
     return faces
+
+
+def decode_photo(data: bytes):
+    """Decode an uploaded photo to BGR, turning it upright from its EXIF orientation.
+
+    Phone photos are often stored sideways with an orientation tag; OpenCV applies
+    that tag, but Pillow is the fallback for formats OpenCV cannot read (e.g. WEBP
+    on some builds).
+    """
+    import cv2
+
+    if not data:
+        return None
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is not None:
+        return img
+    try:
+        import io
+
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(data)) as pil:
+            pil = ImageOps.exif_transpose(pil).convert("RGB")
+            return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+    except Exception:
+        return None
+
+
+def _iou(a, b) -> float:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def registration_faces(img, pad: float = 0.35, thumb_edge: int = 320, max_faces: int = 40) -> list[dict]:
+    """Faces in a registration photo (one person or a group), left to right.
+
+    Each face carries its box in full-photo pixels and a padded JPEG crop that the
+    registry shows and stores as that person's face sample. Uses the same YuNet
+    detector as the rest of the registry (small ONNX model, no extra memory).
+    """
+    import base64
+
+    import cv2
+
+    height, width = img.shape[:2]
+    boxes = []
+    for box in sorted(face_boxes(img), key=lambda b: b[2] * b[3], reverse=True):
+        if all(_iou(box, kept) < 0.4 for kept in boxes):
+            boxes.append(box)
+    boxes = boxes[:max_faces]
+    boxes.sort(key=lambda b: b[0] + b[2] / 2)
+
+    faces = []
+    for index, (x, y, w, h) in enumerate(boxes):
+        px, py = w * pad, h * pad
+        x0 = int(max(0, np.floor(x - px)))
+        y0 = int(max(0, np.floor(y - py)))
+        x1 = int(min(width, np.ceil(x + w + px)))
+        y1 = int(min(height, np.ceil(y + h + py)))
+        crop = img[y0:y1, x0:x1]
+        if crop.size == 0:
+            continue
+        ch, cw = crop.shape[:2]
+        scale = min(1.0, thumb_edge / max(ch, cw, 1))
+        if scale < 1.0:
+            crop = cv2.resize(crop, (max(1, int(cw * scale)), max(1, int(ch * scale))), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+        if not ok:
+            continue
+        faces.append(
+            {
+                "id": index,
+                "index": index,
+                "bbox": {
+                    "x": round(max(0.0, x) / width, 4),
+                    "y": round(max(0.0, y) / height, 4),
+                    "width": round(min(w, width) / width, 4),
+                    "height": round(min(h, height) / height, 4),
+                },
+                "crop": "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii"),
+            }
+        )
+    return faces
